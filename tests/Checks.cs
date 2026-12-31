@@ -2,6 +2,7 @@
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace DailyAppGPU
@@ -66,6 +67,7 @@ namespace DailyAppGPU
                     Assert(blocked,"Reject altered journal paths");
                 }
                 CheckModes(folder,path,chrome,edge,token);
+                CheckClose(folder,chrome.Key,edge.Key);
                 return 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -73,7 +75,7 @@ namespace DailyAppGPU
             {
                 Registry.CurrentUser.DeleteSubKey(path,false);
                 if(File.Exists(file)) File.Delete(file);
-                foreach(var name in new[]{"AppModes.json","Local State","Sample.exe"})
+                foreach(var name in new[]{"AppModes.json","Local State","Sample.exe","CloseActions.json","AppxManifest.xml"})
                 {
                     string testFile=Path.Combine(folder,name);
                     if(File.Exists(testFile)) File.Delete(testFile);
@@ -89,6 +91,78 @@ namespace DailyAppGPU
         static bool Fails<T>(Action a) where T:Exception
         {
             try { a(); return false; } catch(T) { return true; }
+        }
+        sealed class FakeApp : IRunningApp
+        {
+            public string Image { get { return @"C:\Apps\Sample.exe"; } }
+            public string Log="";
+            public bool Stubborn,Blocked;
+            public long Birth=7;
+            public Dictionary<int,long> Snapshot()
+            {
+                var active=new Dictionary<int,long>();
+                if(Birth!=0) active[101]=Birth;
+                return active;
+            }
+            public void Close(Dictionary<int,long> approved) {Log+="C"; if(!Stubborn) Birth=0;}
+            public void Force(Dictionary<int,long> approved) {Log+="F"; if(!Blocked) Birth=0;}
+            public void Restart() {Log+="R";}
+            public bool Run(OnChange choice,Func<int,bool> confirm,Action save=null)
+            {
+                var flow=new ChangeFlow(this,ms=>Task.FromResult(0));
+                return flow.Run(Snapshot(),choice,confirm,save??(()=>Log+="S")).GetAwaiter().GetResult();
+            }
+        }
+        static void CheckClose(string folder,string chrome,string edge)
+        {
+            var app=new FakeApp();
+            Func<int,bool> never=n=>{ throw new Exception("unexpected request to force"); };
+            Assert(!app.Run(OnChange.Ask,never) && app.Log=="","Cancel closes nothing and writes nothing");
+            Assert(app.Run(OnChange.Restart,never) && app.Log=="CSR","Close, commit, restart in order");
+            app=new FakeApp();
+            Assert(app.Run(OnChange.LeaveClosed,never) && app.Log=="CS","Save and stay closed");
+            app=new FakeApp{Birth=0};
+            Assert(app.Run(OnChange.Restart,never) && app.Log=="S","Do not launch an idle app");
+            app=new FakeApp{Stubborn=true};
+            int prompts=0;
+            Assert(!app.Run(OnChange.Restart,n=>{prompts++;return false;}) && app.Log=="C",
+                "Declining force cancels the save and restart");
+            app.Log="";
+            Assert(app.Run(OnChange.Restart,n=>{prompts++;return n==1;}) && prompts==2 && app.Log=="CFSR",
+                "Force approval is requested again for a remembered restart");
+            app=new FakeApp{Stubborn=true,Blocked=true};
+            Assert(Fails<InvalidOperationException>(()=>app.Run(OnChange.Restart,n=>true)) && app.Log=="CF",
+                "A blocked forced exit prevents the commit");
+            app=new FakeApp{Stubborn=true};
+            Assert(Fails<InvalidOperationException>(()=>app.Run(OnChange.Restart,n=>{app.Birth++;return true;}))
+                && app.Log=="C","PID replacement during the prompt aborts without force");
+            app=new FakeApp{Stubborn=true};
+            Assert(app.Run(OnChange.Restart,n=>{app.Birth=0;return true;}) && app.Log=="CSR",
+                "No force if the app exited during the confirmation");
+            app=new FakeApp();
+            Assert(Fails<IOException>(()=>app.Run(OnChange.Restart,never,()=>{throw new IOException();})) &&
+                app.Log=="C","Do not relaunch on failed save");
+            var rules=new CloseRules(folder);
+            Assert(rules.For(chrome)==OnChange.Ask,"Ask by default");
+            rules.Save(chrome,OnChange.Restart);
+            rules=new CloseRules(folder);
+            Assert(rules.For(chrome.ToUpperInvariant())==OnChange.Restart && rules.For(edge)==OnChange.Ask,
+                "Remember only this application, including across launches");
+            rules.Save(edge,OnChange.LeaveClosed);
+            rules.Save(chrome,OnChange.Ask);
+            Assert(rules.For(edge)==OnChange.LeaveClosed && rules.For(chrome)==OnChange.Ask,
+                "Reset one application without affecting another");
+            File.WriteAllText(Path.Combine(folder,"CloseActions.json"),"not json");
+            Assert(rules.For(chrome)==OnChange.Ask,"Damaged close preferences fall back to asking");
+            Assert(!RunningApp.Eligible(chrome,chrome) && !RunningApp.Eligible(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),chrome),
+                "Exclude self and Windows system processes");
+            File.WriteAllText(Path.Combine(folder,"AppxManifest.xml"),"<Package><Applications>"+
+                "<Application Id='Helper' Executable='tools\\helper.exe'/><Application Id='App' Executable='ui/Main.exe'/>"+
+                "<Application Id='Invalid' Executable='..\\Other.exe'/></Applications></Package>");
+            Assert(RunningApp.ManifestImage(folder,"App")==Path.Combine(folder,"ui","Main.exe") &&
+                RunningApp.ManifestImage(folder,"Missing")==null && RunningApp.ManifestImage(folder,"Invalid")==null,
+                "Only the selected manifest entry in the package is eligible");
         }
         static void CheckModes(string folder,string path,AppTarget chrome,AppTarget edge,string token)
         {

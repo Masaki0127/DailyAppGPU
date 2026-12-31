@@ -130,15 +130,18 @@ namespace DailyAppGPU
             return File.Open(Path.Combine(Root,"Run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         }
 
-        // Upgrade only the exact binary shipped with release v1.0.0, on user request.
+        // Upgrade only binaries shipped in previous public releases, on user request.
         internal bool HasOldCopy()
         {
-            if(Equal(Source,Exe) || !File.Exists(Exe) || new FileInfo(Exe).Length!=77312 ||
+            if(Equal(Source,Exe) || !File.Exists(Exe) || new FileInfo(Exe).Length>1024*1024 ||
                 (File.GetAttributes(Exe)&FileAttributes.ReparsePoint)!=0) return false;
             using(var sha=SHA256.Create())
             using(var input=File.OpenRead(Exe))
-                return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","")==
-                    "9B5C44E0B583CDFA68587282C4DEEBE5829866DCEF4C12A6F8063442216D616C";
+            {
+                string hash=BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
+                return hash=="9B5C44E0B583CDFA68587282C4DEEBE5829866DCEF4C12A6F8063442216D616C" ||
+                    hash=="86BC3498981037DF6D4FBAD5A24F08828271AA60077D6C072212D117C2D628CB";
+            }
         }
         internal void Upgrade()
         {

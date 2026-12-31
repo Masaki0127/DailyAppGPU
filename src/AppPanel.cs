@@ -33,8 +33,7 @@ namespace DailyAppGPU
             settings=new Individual(app.Job.Root);
             list.SelectionChanged+=(s,e)=>Guard(EditSelection);
             modes.SelectionChanged+=(s,e)=>Guard(ModeChanged);
-            Get<Button>("SaveMode").Click+=(s,e)=>Guard(ApplySelection);
-            Get<Button>("Revert").Click+=(s,e)=>Guard(Revert);
+            ConfigureChanges();
             Get<Button>("AddApp").Click+=(s,e)=>Guard(Add);
             Get<Button>("Forget").Click+=(s,e)=>Guard(Forget);
             Get<Button>("Reload").Click+=(s,e)=>Guard(()=>RefreshApps(null));
@@ -125,6 +124,7 @@ namespace DailyAppGPU
             if(current==null) return;
             var row=current;
             var entry=row.Record;
+            ShowRule(row);
             Get<TextBlock>("AppTitle").Text=row.App.Label;
             Get<TextBlock>("AppPath").Text=row.App.Key;
             Get<TextBlock>("AppPath").ToolTip=row.App.Key;
@@ -165,7 +165,7 @@ namespace DailyAppGPU
             if(current.Available && current.Problem==null)
             {
                 if(changeBrowser)
-                    hint+=(cpu?"":" アクセラレーションをオンにします。")+"保存前にブラウザを完全に終了してください。";
+                    hint+=(cpu?"":" アクセラレーションをオンにします。")+"設定の反映にはブラウザの終了が必要です。";
                 else if(current.Browser<0 && Targets.Labels.Contains(current.App.Label))
                     hint="このアプリの CPU 描画は「CPU で一時起動」から試せます。GPU 指定はアプリの再起動後に反映されます。";
             }
@@ -173,42 +173,6 @@ namespace DailyAppGPU
             Get<TextBlock>("Result").Text="";
             Get<Button>("SaveMode").IsEnabled=current.Available && (!cpu || current.Problem==null) &&
                 (changeBrowser || (!cpu && Individual.TokenIn(current.Value)!=token));
-        }
-        void ApplySelection()
-        {
-            var row=current;
-            if(row==null || modes.SelectedIndex<0) return;
-            string token=tokens[modes.SelectedIndex];
-            bool cpu=token==Individual.Cpu;
-            if(row.Browser>=0 && cpu!=(row.Acceleration=="off"))
-            {
-                if(CpuLaunch.Running(row.Browser) && MessageBox.Show(View,row.App.Label+
-                    " が起動中です。作業を保存し、ブラウザを完全に終了してから「OK」を押してください。\n\n"+
-                    "バックグラウンドで実行中の間は保存できません。アプリは自動で終了しません。",
-                    "ブラウザの終了を確認",MessageBoxButton.OKCancel,MessageBoxImage.Information)!=MessageBoxResult.OK) return;
-                Browsers.CheckClosed(row.Browser);
-            }
-            string info=cpu ? "このブラウザの標準のユーザーデータ内で、全プロファイルのグラフィック アクセラレーションをオフにします。Windows の GPU 指定は維持します。" :
-                "このアプリの Windows の優先 GPU を変更します。"+(row.Acceleration=="off" ? " ブラウザのグラフィック アクセラレーションをオンにします。" : "");
-            if(!Confirm(row.App.Label+"\n"+row.App.Key+"\n\n"+Summary(row)+"  →  "+modes.SelectedItem+
-                "\n\n"+info+"\n\n設定を保存しますか？")) return;
-            Locked(()=>{
-                if(!AppCatalog.Available(row.App.Key)) throw new IOException("アプリが見つかりません。再検出してください。");
-                if(!cpu && token!=Individual.Windows && !Adapter.Detect().Any(a=>Rules.Token(a.Id)==token))
-                    throw new InvalidOperationException("指定した GPU が見つかりません。");
-                settings.Apply(row.App,token,row.Value,row.Acceleration);
-            });
-            RefreshApps(row.App.Key);
-            Get<TextBlock>("Result").Text="保存しました。次回の起動から反映されます。";
-        }
-        void Revert()
-        {
-            var row=current;
-            if(!Confirm(row.App.Label+" の個別設定を元に戻しますか？\n\n保存後に別の場所で変更された値は維持します。")) return;
-            int restored=0;
-            Locked(()=>restored=settings.Restore(row.App.Key));
-            RefreshApps(row.App.Key);
-            Get<TextBlock>("Result").Text=restored>0 ? "元に戻しました。次回の起動から反映されます。" : "外部で変更された設定を維持しました。";
         }
         void Add()
         {
@@ -221,7 +185,10 @@ namespace DailyAppGPU
         }
         void Forget()
         {
-            Locked(()=>settings.Forget(current.App.Key));
+            Locked(()=>{
+                settings.Forget(current.App.Key);
+                closeRules.Save(current.App.Key,OnChange.Ask);
+            });
             RefreshApps(null);
         }
     }

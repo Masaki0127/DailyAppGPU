@@ -7,8 +7,8 @@ using System.Text.RegularExpressions;
 
 namespace DailyAppGPU
 {
-    // Manual choices are registry value names only. Never execute an item from this catalog
-    // or add it to the unattended tasks or to the list of --cpu launch targets.
+    // Catalog entries alone never authorize launching anything. Interactive restarts
+    // require a matching live process. Neither --sync nor --cpu uses manual entries.
     internal static class AppCatalog
     {
         static readonly Regex Package=new Regex(@"^[A-Za-z0-9.-]{3,50}_[A-Za-z0-9]{13}![A-Za-z0-9.-]{1,64}\z");

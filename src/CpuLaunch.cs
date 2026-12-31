@@ -57,21 +57,25 @@ namespace DailyAppGPU
             var app=Target(index);
             if(Running(index)) throw new InvalidOperationException(app.Label+
                 " はすでに起動中です。作業を保存し、通知領域やバックグラウンドを含めてアプリを完全に終了してからもう一度お試しください。");
-            if (app.Key==Targets.PackageId || app.Key==Targets.ClaudeId)
+            Launch(app.Key,Flag);
+        }
+        internal static void Launch(string verifiedKey,string arguments)
+        {
+            if (!Path.IsPathRooted(verifiedKey))
             {
                 var manager=(IApplicationActivationManager)Activator.CreateInstance(Type.GetTypeFromCLSID(
                     new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"),true));
                 try
                 {
                     uint pid;
-                    Marshal.ThrowExceptionForHR(manager.ActivateApplication(app.Key,Flag,0,out pid));
+                    Marshal.ThrowExceptionForHR(manager.ActivateApplication(verifiedKey,arguments,0,out pid));
                 }
                 finally {Marshal.FinalReleaseComObject(manager);}
             }
             else
             {
-                var start=new ProcessStartInfo(app.Key,Flag) {
-                    WorkingDirectory=Path.GetDirectoryName(app.Key),UseShellExecute=false
+                var start=new ProcessStartInfo(verifiedKey,arguments) {
+                    WorkingDirectory=Path.GetDirectoryName(verifiedKey),UseShellExecute=false
                 };
                 using(var process=Process.Start(start)) {}
             }

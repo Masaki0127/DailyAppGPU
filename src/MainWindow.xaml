@@ -33,7 +33,7 @@
    </Border>
    <StackPanel Orientation="Horizontal">
     <TextBlock FontSize="23" FontFamily="Segoe UI" FontWeight="SemiBold" VerticalAlignment="Center" Text="DailyAppGPU"/>
-    <TextBlock FontSize="12" Foreground="#5E7388" FontFamily="Segoe UI" VerticalAlignment="Center" Margin="9,6,0,0" Text="v1.1.0"/>
+    <TextBlock FontSize="12" Foreground="#5E7388" FontFamily="Segoe UI" VerticalAlignment="Center" Margin="9,6,0,0" Text="v1.2.0"/>
    </StackPanel>
   </DockPanel>
   <Button x:Name="Upgrade" Visibility="Collapsed" Content="保存済みの旧版を更新" HorizontalAlignment="Left" Margin="0,13,0,0" Padding="14,7"/>
@@ -82,6 +82,12 @@
      <TextBlock Name="AppPath" Margin="0,3,0,0" FontSize="12" Foreground="#536A7B" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
      <ComboBox Name="Mode" Margin="0,12,0,0" Padding="10,7" FontSize="15" AutomationProperties.Name="通常起動の描画モード" HorizontalContentAlignment="Stretch"/>
      <TextBlock Name="ModeHint" Margin="0,9,0,0" Foreground="#465E72" FontSize="13" LineHeight="21" MinHeight="42"/>
+     <Border Name="CloseRule" Visibility="Collapsed" Background="#EFF6F5" CornerRadius="6" Margin="0,6,0,0" Padding="10,6">
+      <DockPanel>
+       <Button Name="AskAgain" DockPanel.Dock="Right" Content="毎回確認に戻す" FontSize="12" Padding="10,4"/>
+       <TextBlock Name="CloseSummary" FontSize="13" VerticalAlignment="Center" Foreground="#145B54"/>
+      </DockPanel>
+     </Border>
      <DockPanel Margin="0,12,0,0">
       <Button Name="SaveMode" DockPanel.Dock="Right" Content="設定を保存" Background="#08635F" Foreground="White" BorderBrush="#08635F"/>
       <Button Name="Revert" DockPanel.Dock="Right" Content="元に戻す" Margin="0,0,8,0"/>

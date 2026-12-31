@@ -13,8 +13,8 @@ using Microsoft.Win32;
 [assembly:AssemblyTitle("DailyAppGPU")]
 [assembly:AssemblyProduct("DailyAppGPU")]
 [assembly:AssemblyDescription("Per-user GPU preferences for selected Windows applications")]
-[assembly:AssemblyVersion("1.1.0.0")]
-[assembly:AssemblyFileVersion("1.1.0.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
+[assembly:AssemblyFileVersion("1.2.0.0")]
 
 namespace DailyAppGPU
 {
@@ -54,7 +54,7 @@ namespace DailyAppGPU
             var upgrade=Get<Button>("Upgrade");
             if(app.Job.HasOldCopy()) upgrade.Visibility=Visibility.Visible;
             upgrade.Click+=(s,e)=>Guard(()=>{
-                if(!Confirm("自動設定やショートカットに使う v1.0.0 を更新しますか？\n"+app.Job.Exe+
+                if(!Confirm("自動設定やショートカットに使う旧版を更新しますか？\n"+app.Job.Exe+
                     "\n\n旧版の画面を閉じてから実行してください。アプリの設定やタスクは維持します。")) return;
                 app.Job.Upgrade();
                 upgrade.Visibility=Visibility.Collapsed;

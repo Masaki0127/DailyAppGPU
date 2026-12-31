@@ -26,7 +26,7 @@ namespace DailyAppGPU
             if(!File.Exists(path)) throw new IOException("ブラウザを一度起動して終了してください。標準の設定ファイルがありません。");
             return BrowserState.Open(path);
         }
-        internal static void CheckClosed(int index)
+        internal static void CheckPolicy(int index)
         {
             if(index!=0 && index!=2) throw new ArgumentOutOfRangeException("index");
             string policy=@"Software\Policies\"+(index==0 ? @"Google\Chrome" : @"Microsoft\Edge");
@@ -35,6 +35,10 @@ namespace DailyAppGPU
                 if(key!=null && (key.GetValue("HardwareAccelerationModeEnabled")!=null ||
                     key.GetValue("UserDataDir")!=null))
                     throw new InvalidOperationException("ブラウザの管理ポリシーがあるため、描画設定は変更できません。");
+        }
+        internal static void CheckClosed(int index)
+        {
+            CheckPolicy(index);
             if(CpuLaunch.Running(index))
                 throw new InvalidOperationException(Targets.Labels[index]+
                     " が起動中です。作業を保存し、バックグラウンドも含めて完全に終了してから再度お試しください。");

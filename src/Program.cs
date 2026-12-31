@@ -13,8 +13,8 @@ using Microsoft.Win32;
 [assembly:AssemblyTitle("DailyAppGPU")]
 [assembly:AssemblyProduct("DailyAppGPU")]
 [assembly:AssemblyDescription("Per-user GPU preferences for selected Windows applications")]
-[assembly:AssemblyVersion("1.2.0.0")]
-[assembly:AssemblyFileVersion("1.2.0.0")]
+[assembly:AssemblyVersion("1.2.1.0")]
+[assembly:AssemblyFileVersion("1.2.1.0")]
 
 namespace DailyAppGPU
 {
@@ -66,7 +66,34 @@ namespace DailyAppGPU
             var choices=Get<ComboBox>("CpuApp");
             choices.ItemsSource=Targets.Labels;
             choices.SelectionChanged+=(s,e)=>Guard(UpdateCpu);
-            Get<Button>("CpuStart").Click+=(s,e)=>Guard(()=>CpuLaunch.Start(choices.SelectedIndex));
+            Get<Button>("CpuStart").Click+=async (s,e)=>{
+                if(applying || choices.SelectedIndex<0) return;
+                var content=(FrameworkElement)View.Content;
+                var hint=Get<TextBlock>("CpuResult");
+                try
+                {
+                    applying=true;
+                    hint.Text="";
+                    bool launched=await CpuLaunch.Start(choices.SelectedIndex,View,()=>{
+                        content.IsEnabled=false;
+                        hint.Text="アプリの終了を待っています…";
+                    });
+                    UpdateCpu();
+                    hint.Text=launched ? "CPU 描画での起動を要求しました。" : "CPU での一時起動を中止しました。";
+                }
+                catch(Exception ex)
+                {
+                    hint.Text="";
+                    MessageBox.Show(View,ex.Message,"CPU で一時起動",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+                finally {content.IsEnabled=true; applying=false;}
+            };
+            Get<Button>("CpuAskAgain").Click+=(s,e)=>Guard(()=>{
+                var target=CpuLaunch.Target(choices.SelectedIndex);
+                Locked(()=>CpuLaunch.Rules.Save(target.Key,OnChange.Ask));
+                UpdateCpu();
+                Get<TextBlock>("CpuResult").Text="次回から終了前に確認します。";
+            });
             Get<Button>("CpuSave").Click+=(s,e)=>Guard(()=> {
                 if (!Confirm("デスクトップに CPU 描画用のショートカットを作成します。\n\n"+
                     "起動用の DailyAppGPU.exe を次の場所に保存します。\n"+app.Job.Root+
@@ -106,7 +133,11 @@ namespace DailyAppGPU
         {
             int i=Get<ComboBox>("CpuApp").SelectedIndex;
             if(i<0) return;
-            bool found=Targets.All().Any(a=>a.Label==Targets.Labels[i]);
+            var target=Targets.All().FirstOrDefault(a=>a.Label==Targets.Labels[i]);
+            bool found=target!=null;
+            Get<TextBlock>("CpuResult").Text="";
+            Get<Border>("CpuRule").Visibility=found && CpuLaunch.Rules.For(target.Key)==OnChange.Restart
+                ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("CpuStart").IsEnabled=found;
             Get<Button>("CpuSave").IsEnabled=found;
             string hint;
@@ -268,7 +299,7 @@ namespace DailyAppGPU
             if(!background && args.Length!=0 && cpu<0) return 1;
             try
             {
-                if(cpu>=0) {CpuLaunch.Start(cpu);return 0;}
+                if(cpu>=0) return CpuLaunch.FromShortcut(cpu);
                 var engine=new Automation();
                 if(background) return engine.Sync();
                 var application=new Application();

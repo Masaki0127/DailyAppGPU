@@ -75,7 +75,7 @@ namespace DailyAppGPU
             {
                 Registry.CurrentUser.DeleteSubKey(path,false);
                 if(File.Exists(file)) File.Delete(file);
-                foreach(var name in new[]{"AppModes.json","Local State","Sample.exe","CloseActions.json","AppxManifest.xml"})
+                foreach(var name in new[]{"AppModes.json","Local State","Sample.exe","CloseActions.json","CpuCloseActions.json","AppxManifest.xml"})
                 {
                     string testFile=Path.Combine(folder,name);
                     if(File.Exists(testFile)) File.Delete(testFile);
@@ -112,6 +112,11 @@ namespace DailyAppGPU
                 var flow=new ChangeFlow(this,ms=>Task.FromResult(0));
                 return flow.Run(Snapshot(),choice,confirm,save??(()=>Log+="S")).GetAwaiter().GetResult();
             }
+            public bool Cpu(OnChange choice,Func<int,bool> confirm)
+            {
+                var flow=new ChangeFlow(this,ms=>Task.FromResult(0));
+                return flow.StartCpu(Snapshot(),choice,confirm,flag=>Log+="L"+flag).GetAwaiter().GetResult();
+            }
         }
         static void CheckClose(string folder,string chrome,string edge)
         {
@@ -142,9 +147,33 @@ namespace DailyAppGPU
             app=new FakeApp();
             Assert(Fails<IOException>(()=>app.Run(OnChange.Restart,never,()=>{throw new IOException();})) &&
                 app.Log=="C","Do not relaunch on failed save");
+            app=new FakeApp();
+            Assert(!app.Cpu(OnChange.Ask,never) && !app.Cpu(OnChange.LeaveClosed,never) && app.Log=="",
+                "Running app needs explicit CPU restart approval");
+            Assert(app.Cpu(OnChange.Restart,never) && app.Log=="CL--disable-gpu",
+                "CPU restart closes before launching once with the CPU flag");
+            app=new FakeApp{Birth=0};
+            Assert(app.Cpu(OnChange.Ask,never) && app.Log=="L--disable-gpu",
+                "Idle CPU target launches directly");
+            app=new FakeApp{Stubborn=true};
+            Assert(!app.Cpu(OnChange.Restart,n=>false) && app.Log=="C",
+                "CPU launch is cancelled when force is declined");
+            app.Log="";
+            Assert(app.Cpu(OnChange.Restart,n=>n==1) && app.Log=="CFL--disable-gpu",
+                "CPU launch after a separately confirmed force");
+            app=new FakeApp{Stubborn=true};
+            Assert(Fails<InvalidOperationException>(()=>app.Cpu(OnChange.Restart,n=>{app.Birth++;return true;}))
+                && app.Log=="C","No duplicate CPU launch on PID reuse");
             var rules=new CloseRules(folder);
             Assert(rules.For(chrome)==OnChange.Ask,"Ask by default");
             rules.Save(chrome,OnChange.Restart);
+            var cpuRules=new CloseRules(folder,true);
+            Assert(cpuRules.For(chrome)==OnChange.Ask,"Saved GPU choices do not authorize CPU launches");
+            cpuRules.Save(Targets.ClaudeId,OnChange.Restart);
+            Assert(new CloseRules(folder,true).For(Targets.ClaudeId)==OnChange.Restart &&
+                rules.For(Targets.ClaudeId)==OnChange.Ask,"CPU restart consent is scoped to the app and operation");
+            cpuRules.Save(Targets.ClaudeId,OnChange.Ask);
+            Assert(cpuRules.For(Targets.ClaudeId)==OnChange.Ask,"Temporary CPU launch preference can be cleared");
             rules=new CloseRules(folder);
             Assert(rules.For(chrome.ToUpperInvariant())==OnChange.Restart && rules.For(edge)==OnChange.Ask,
                 "Remember only this application, including across launches");

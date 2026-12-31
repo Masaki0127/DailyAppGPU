@@ -21,7 +21,10 @@ namespace DailyAppGPU
     internal sealed class CloseRules
     {
         readonly string file;
-        internal CloseRules(string dir) {file=Path.Combine(dir,"CloseActions.json");}
+        internal CloseRules(string dir,bool temporaryCpu=false)
+        {
+            file=Path.Combine(dir,temporaryCpu ? "CpuCloseActions.json" : "CloseActions.json");
+        }
         Dictionary<string,string> Read()
         {
             if(File.Exists(file))
@@ -53,7 +56,7 @@ namespace DailyAppGPU
         }
     }
 
-    // Used only by the interactive Save and Restore buttons. Force approval is never
+    // Used for interactive changes and temporary CPU launches only. Force approval is never
     // part of OnChange or CloseRules and expires with this one call.
     internal sealed class ChangeFlow
     {
@@ -78,10 +81,8 @@ namespace DailyAppGPU
             RequireSubset(left,allowed);
             return left;
         }
-        internal async Task<bool> Run(Dictionary<int,long> initial,OnChange action,
-            Func<int,bool> confirmForce,Action commit)
+        async Task<bool> Stop(Dictionary<int,long> initial,Func<int,bool> confirmForce)
         {
-            if(action==OnChange.Ask) return false;
             var active=process.Snapshot();
             RequireSubset(active,initial);
             if(active.Count!=0)
@@ -95,11 +96,26 @@ namespace DailyAppGPU
                     RequireSubset(verified,left);
                     if(verified.Count>0) process.Force(verified);
                     if((await Wait(verified,16)).Count!=0)
-                        throw new InvalidOperationException("アプリが終了しなかったため設定は変更していません。手動で終了してからお試しください。");
+                        throw new InvalidOperationException("アプリの終了を確認できません。手動で終了してからお試しください。");
                 }
             }
             if(process.Snapshot().Count!=0)
-                throw new InvalidOperationException("アプリが再び起動したため、設定の変更を中止しました。");
+                throw new InvalidOperationException("アプリが再び起動したため、操作を中止しました。");
+            return true;
+        }
+        internal async Task<bool> StartCpu(Dictionary<int,long> initial,OnChange choice,
+            Func<int,bool> confirmForce,Action<string> launch)
+        {
+            if(initial.Count>0 && choice!=OnChange.Restart) return false;
+            if(!await Stop(initial,confirmForce)) return false;
+            // Do not use Restart() here. That path intentionally launches without flags.
+            launch(CpuLaunch.Flag);
+            return true;
+        }
+        internal async Task<bool> Run(Dictionary<int,long> initial,OnChange action,
+            Func<int,bool> confirmForce,Action commit)
+        {
+            if(action==OnChange.Ask || !await Stop(initial,confirmForce)) return false;
             commit();
             if(initial.Count>0 && action==OnChange.Restart)
             {

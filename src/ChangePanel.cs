@@ -21,8 +21,18 @@ namespace DailyAppGPU
         {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("CloseDialog.xaml"))
                 View=(Window)XamlReader.Load(s);
-            View.Owner=owner;
-            View.Resources=owner.Resources;
+            if(owner!=null)
+            {
+                View.Owner=owner;
+                View.Resources=owner.Resources;
+            }
+            else
+            {
+                View.WindowStartupLocation=WindowStartupLocation.CenterScreen;
+                View.ShowInTaskbar=true;
+                using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
+                    View.Resources=((Window)XamlReader.Load(s)).Resources;
+            }
             View.MaxHeight=Math.Max(300,SystemParameters.WorkArea.Height-32);
             Get<TextBlock>("Question").Text=name+" を終了しますか？";
             Get<TextBlock>("Count").Text="実行中  "+count+" プロセス";
@@ -33,6 +43,30 @@ namespace DailyAppGPU
             Get<Button>("Restart").Click+=(s,e)=>Choose(OnChange.Restart);
             Get<Button>("LeaveClosed").Click+=(s,e)=>Choose(OnChange.LeaveClosed);
             View.Loaded+=(s,e)=>Get<Button>("Cancel").Focus();
+        }
+        internal void ForCpu(string label)
+        {
+            View.Title="CPU で一時起動";
+            Get<TextBlock>("Question").Text=label+" を CPU 描画で再起動しますか？";
+            Get<Button>("Restart").Content="終了して CPU 描画で再起動";
+            Get<Button>("LeaveClosed").Visibility=Visibility.Collapsed;
+            Grid.SetColumn(Get<Button>("Cancel"),0);
+            Grid.SetColumnSpan(Get<Button>("Cancel"),3);
+            Get<CheckBox>("Remember").Content="このアプリの CPU 一時起動では次回から確認しない";
+            Get<TextBlock>("RememberHint").Text="CPU 用ショートカットにも適用されます。強制終了の前には毎回確認します。";
+        }
+        internal static bool ConfirmForce(Window owner,string label,string path,int count,bool cpu)
+        {
+            string text=label+" が終了していません。\n"+path+
+                "\n\n残っている "+count+" プロセスを強制終了すると、未保存の作業が失われる可能性があります。"+
+                "保存の確認画面がある場合は、先にそちらで保存してください。\n\n"+
+                (cpu ? "強制終了して CPU 描画で起動しますか？" : "強制終了して変更を続けますか？")+
+                "\n「いいえ」で中止します。";
+            const string caption="強制終了の確認";
+            var answer=owner==null ?
+                MessageBox.Show(text,caption,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) :
+                MessageBox.Show(owner,text,caption,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
+            return answer==MessageBoxResult.Yes;
         }
         void Choose(OnChange action)
         {
@@ -99,14 +133,6 @@ namespace DailyAppGPU
             return !undo || (entry.Written!=null && entry.Written==gpu) ||
                 (entry.AfterAcceleration!=null && entry.AfterAcceleration==row.Acceleration);
         }
-        bool ConfirmForce(Row row,string path,int count)
-        {
-            return MessageBox.Show(View,row.App.Label+" が終了していません。\n"+path+
-                "\n\n残っている "+count+" プロセスを強制終了すると、未保存の作業が失われる可能性があります。"+
-                "保存の確認画面がある場合は、先にそちらで保存してください。\n\n"+
-                "強制終了して変更を続けますか？\n「いいえ」で設定を変更せずに中止します。",
-                "強制終了の確認",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
-        }
 
         async Task Change(bool undo)
         {
@@ -159,7 +185,7 @@ namespace DailyAppGPU
                 if(running)
                 {
                     bool done=await new ChangeFlow(process).Run(initial,choice,
-                        count=>ConfirmForce(row,process.Image,count),commit);
+                        count=>CloseDialog.ConfirmForce(View,row.App.Label,process.Image,count,false),commit);
                     if(!done) { result.Text="中止しました。設定は変更していません。";return; }
                     if(remember)
                     {

@@ -33,7 +33,7 @@
    </Border>
    <StackPanel Orientation="Horizontal">
     <TextBlock FontSize="23" FontFamily="Segoe UI" FontWeight="SemiBold" VerticalAlignment="Center" Text="DailyAppGPU"/>
-    <TextBlock FontSize="12" Foreground="#5E7388" FontFamily="Segoe UI" VerticalAlignment="Center" Margin="9,6,0,0" Text="v1.2.0"/>
+    <TextBlock FontSize="12" Foreground="#5E7388" FontFamily="Segoe UI" VerticalAlignment="Center" Margin="9,6,0,0" Text="v1.2.1"/>
    </StackPanel>
   </DockPanel>
   <Button x:Name="Upgrade" Visibility="Collapsed" Content="保存済みの旧版を更新" HorizontalAlignment="Left" Margin="0,13,0,0" Padding="14,7"/>
@@ -129,15 +129,22 @@
      <TextBlock Text="起動するアプリ" Foreground="#44596D" FontWeight="SemiBold" FontSize="13"/>
      <ComboBox Name="CpuApp" Margin="0,8,0,0" Padding="10,7" FontSize="15" AutomationProperties.Name="CPU 描画を要求するアプリ"/>
      <TextBlock Name="CpuHint" Foreground="#465E72" Margin="0,11,0,0" LineHeight="22"/>
-     <DockPanel Margin="0,16,0,1" LastChildFill="False">
+     <Border Name="CpuRule" Visibility="Collapsed" Background="#EFF6F5" CornerRadius="6" Margin="0,10,0,0" Padding="10,6">
+      <DockPanel>
+       <Button Name="CpuAskAgain" DockPanel.Dock="Right" Content="毎回確認に戻す" FontSize="12" Padding="10,4"/>
+       <TextBlock Text="起動中は確認なしで終了し、CPU 描画で再起動" FontSize="13" VerticalAlignment="Center" Foreground="#145B54"/>
+      </DockPanel>
+     </Border>
+     <DockPanel Margin="0,16,0,1">
       <Button Name="CpuStart" DockPanel.Dock="Right" Content="CPU 描画で起動" Background="#08635F" BorderBrush="#08635F" Foreground="White"/>
       <Button Name="CpuSave" DockPanel.Dock="Right" Content="ショートカットを作成" Margin="0,0,9,0"/>
+      <TextBlock Name="CpuResult" Foreground="#08635F" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
      </DockPanel>
     </StackPanel>
    </Border>
    <TextBlock Text="使い分け方" Margin="0,18,0,7" FontSize="15" FontWeight="Bold"/>
-   <TextBlock Text="1.  対象のアプリをバックグラウンドも含めて終了します。" LineHeight="23"/>
-   <TextBlock Text="2.  この画面か、作成したデスクトップの「(CPU)」アイコンから起動します。" LineHeight="23"/>
+   <TextBlock Text="1.  作業を保存し、この画面かデスクトップの「(CPU)」アイコンから起動します。" LineHeight="23"/>
+   <TextBlock Text="2.  起動中なら「終了して CPU 描画で再起動」を選びます。強制終了の前には毎回確認します。" LineHeight="23"/>
    <TextBlock Text="3.  終了後に通常のアイコンで起動すると、保存されている描画設定が適用されます。" LineHeight="23"/>
    <TextBlock Foreground="#546B7C" LineHeight="21" FontSize="13" Margin="0,15,0,0" Text="Windows の GPU 指定は変わりません。アプリのバージョンによっては指定が無視されることがあります。画面合成などで GPU が使われる場合もあります。"/>
   </StackPanel>

@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
 
 namespace DailyAppGPU
 {
@@ -52,12 +55,69 @@ namespace DailyAppGPU
             int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string app,
                 [MarshalAs(UnmanagedType.LPWStr)] string args,uint options,out uint processId);
         }
-        internal static void Start(int index)
+        internal static readonly CloseRules Rules=new CloseRules(Automation.DataRoot,true);
+        internal static async Task<bool> Start(int index,Window owner,Action waiting)
         {
             var app=Target(index);
-            if(Running(index)) throw new InvalidOperationException(app.Label+
-                " はすでに起動中です。作業を保存し、通知領域やバックグラウンドを含めてアプリを完全に終了してからもう一度お試しください。");
-            Launch(app.Key,Flag);
+            bool first;
+            using(var gate=new Mutex(false,@"Local\DailyAppGPU.CpuLaunch."+Codes[index],out first))
+            {
+                if(!first) throw new InvalidOperationException(app.Label+" の CPU 起動を処理中です。");
+                var process=new RunningApp(app);
+                var active=process.Snapshot();
+                bool remember=false;
+                var action=OnChange.Ask;
+                if(active.Count>0)
+                {
+                    action=Rules.For(app.Key);
+                    if(action!=OnChange.Restart)
+                    {
+                        var dialog=new CloseDialog(owner,app.Label,process.Image,active.Count,
+                            "今回のみ CPU 描画で起動  ·  "+Flag,
+                            "起動中のアプリを終了して、ソフトウェア描画を指定して開き直します。通常の起動設定は変わりません。");
+                        dialog.ForCpu(app.Label);
+                        if(dialog.View.ShowDialog()!=true || dialog.Choice!=OnChange.Restart) return false;
+                        action=dialog.Choice;
+                        remember=dialog.Remember;
+                    }
+                    if(waiting!=null) waiting();
+                }
+                bool launched=await new ChangeFlow(process).StartCpu(active,action,
+                    n=>CloseDialog.ConfirmForce(owner,app.Label,process.Image,n,true),
+                    flag=>{
+                        // Revalidate the fixed target after the user prompt or an application update.
+                        var actual=Target(index);
+                        if(!actual.Same(app.Key)) throw new IOException("アプリが更新されました。もう一度お試しください。");
+                        Launch(actual.Key,flag);
+                    });
+                if(launched && remember)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(Automation.DataRoot);
+                        Rules.Save(app.Key,OnChange.Restart);
+                    }
+                    catch(IOException ex) { throw new IOException("起動を要求しましたが、確認方法を保存できませんでした。",ex); }
+                }
+                return launched;
+            }
+        }
+        internal static int FromShortcut(int index)
+        {
+            // A shortcut has no owner window. Run an STA dispatcher for the prompts,
+            // asynchronous exit wait and COM activation of a packaged app.
+            var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            application.Startup+=async (s,e)=>{
+                int code=0;
+                try { await Start(index,null,null); }
+                catch(Exception ex)
+                {
+                    code=5;
+                    MessageBox.Show(ex.Message,"DailyAppGPU",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+                application.Shutdown(code);
+            };
+            return application.Run();
         }
         internal static void Launch(string verifiedKey,string arguments)
         {

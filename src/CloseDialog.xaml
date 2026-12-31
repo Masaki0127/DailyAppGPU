@@ -18,7 +18,7 @@
    <TextBlock Margin="0,14,0,14" LineHeight="21" Foreground="#75451C" TextWrapping="Wrap"
     Text="先に作業を保存してください。対象アプリのすべてのウィンドウを閉じます。再起動時にタブや作業内容が復元されない場合があります。"/>
    <CheckBox x:Name="Remember" Content="このアプリでは次回から確認しない" Cursor="Hand" FontWeight="SemiBold" VerticalContentAlignment="Center"/>
-   <TextBlock Margin="19,4,0,15" FontSize="12" Foreground="#526A7C" TextWrapping="Wrap" Text="強制終了の前には毎回確認します。選択はアプリ別設定から解除できます。"/>
+   <TextBlock x:Name="RememberHint" Margin="19,4,0,15" FontSize="12" Foreground="#526A7C" TextWrapping="Wrap" Text="強制終了の前には毎回確認します。選択はアプリ別設定から解除できます。"/>
    <Button Name="Restart" Content="終了して設定を適用・再起動" Foreground="White" Background="#08635F" BorderBrush="#08635F" Padding="12,10"/>
    <Grid Margin="0,8,0,0">
     <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

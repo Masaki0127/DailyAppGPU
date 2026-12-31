@@ -1,0 +1,265 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Markup;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+[assembly:AssemblyTitle("DailyAppGPU")]
+[assembly:AssemblyProduct("DailyAppGPU")]
+[assembly:AssemblyDescription("Per-user GPU preferences for selected Windows applications")]
+[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyFileVersion("1.0.0.0")]
+
+namespace DailyAppGPU
+{
+    internal sealed class Panel
+    {
+        internal readonly Window View;
+        readonly Automation app;
+        readonly Button main,secondary,remove;
+        readonly ComboBox gpu;
+        readonly List<Adapter> devices;
+        readonly DispatcherTimer timer=new DispatcherTimer();
+        bool installed, suspended, orphan;
+
+        internal Panel(Automation automation)
+        {
+            app=automation;
+            using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
+                View=(Window)XamlReader.Load(s);
+            View.MaxHeight=Math.Max(360,SystemParameters.WorkArea.Height-24);
+            main=Get<Button>("Main");
+            secondary=Get<Button>("Secondary");
+            remove=Get<Button>("Remove");
+            gpu=Get<ComboBox>("Gpu");
+            devices=Adapter.Detect();
+            gpu.Items.Add("使用する GPU を選択");
+            foreach(var d in devices) gpu.Items.Add(d);
+            gpu.SelectedIndex=0;
+            gpu.SelectionChanged+=(s,e)=>Guard(Refresh);
+            main.Click+=(s,e)=>Guard(Run);
+            secondary.Click+=(s,e)=>Guard(Toggle);
+            remove.Click+=(s,e)=>Guard(Remove);
+            timer.Interval=TimeSpan.FromSeconds(1.5);
+            timer.Tick+=(s,e)=>{timer.Stop();Guard(Refresh);};
+            View.Closed+=(s,e)=>timer.Stop();
+            Get<Button>("GpuTab").Click+=(s,e)=>Guard(()=>SwitchMode(false));
+            Get<Button>("CpuTab").Click+=(s,e)=>Guard(()=>SwitchMode(true));
+            var choices=Get<ComboBox>("CpuApp");
+            choices.ItemsSource=Targets.Labels;
+            choices.SelectionChanged+=(s,e)=>Guard(UpdateCpu);
+            Get<Button>("CpuStart").Click+=(s,e)=>Guard(()=>CpuLaunch.Start(choices.SelectedIndex));
+            Get<Button>("CpuSave").Click+=(s,e)=>Guard(()=> {
+                if (!Confirm("デスクトップに CPU 描画用のショートカットを作成します。\n\n"+
+                    "起動用の DailyAppGPU.exe を次の場所に保存します。\n"+app.Job.Root+
+                    "\n\n通常のショートカットや自動設定タスクには変更を加えません。続行しますか？")) return;
+                string path=CpuLaunch.Link(app.Job,choices.SelectedIndex,
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+                MessageBox.Show(View,"ショートカットを作成しました。\n"+path,"DailyAppGPU");
+            });
+            SwitchMode(false);
+        }
+        void SwitchMode(bool cpu)
+        {
+            Get<StackPanel>("GpuPane").Visibility=cpu?Visibility.Collapsed:Visibility.Visible;
+            Get<StackPanel>("CpuPane").Visibility=cpu?Visibility.Visible:Visibility.Collapsed;
+            foreach(string name in new[]{"GpuTab","CpuTab"})
+            {
+                bool selected=(name=="CpuTab")==cpu;
+                var button=Get<Button>(name);
+                button.Background=Color(selected?"#D4EEE9":"#FFFFFF");
+                button.BorderBrush=Color(selected?"#6CB0A5":"#CDDAE3");
+                button.Foreground=Color(selected?"#07564F":"#435C70");
+            }
+            if(cpu)
+            {
+                timer.Stop();
+                var pick=Get<ComboBox>("CpuApp");
+                if(pick.SelectedIndex<0) pick.SelectedIndex=0;
+                else UpdateCpu();
+                Get<TextBlock>("Status").Text="CPU 起動";
+                Get<Border>("Pill").Background=Color("#E2EAF3");
+            }
+            else Refresh();
+        }
+        void UpdateCpu()
+        {
+            int i=Get<ComboBox>("CpuApp").SelectedIndex;
+            if(i<0) return;
+            bool found=Targets.Find().Any(a=>a.Label==Targets.Labels[i]);
+            Get<Button>("CpuStart").IsEnabled=found;
+            Get<Button>("CpuSave").IsEnabled=found;
+            string hint;
+            if(!found) hint="このアプリは標準のインストール先で見つかりませんでした。";
+            else if(i==0 || i==2)
+                hint="起動後、"+(i==0?"chrome://gpu":"edge://gpu")+" の Graphics Feature Status で描画方式を確認できます。";
+            else hint="試験対応です。アプリの起動方法や更新により起動オプションが反映されない場合があります。";
+            Get<TextBlock>("CpuHint").Text=hint;
+        }
+        T Get<T>(string name) where T:class {return (T)View.FindName(name);}
+        static Brush Color(string s) {return (Brush)new BrushConverter().ConvertFromString(s);}
+        void Guard(Action action)
+        {
+            try {action();}
+            catch(Exception ex)
+            {
+                MessageBox.Show(View,ex.Message,"操作を完了できませんでした",MessageBoxButton.OK,MessageBoxImage.Warning);
+                try { if (Get<StackPanel>("CpuPane").IsVisible) UpdateCpu(); else Refresh(); } catch { View.Close(); }
+            }
+        }
+        void AddRow(string name,string desc, bool active, bool first)
+        {
+            var line=new DockPanel {LastChildFill=true};
+            DockPanel.SetDock(line,Dock.Top);
+            var status=new TextBlock {Text=desc,Foreground=Color(active?"#076859":"#607587"), FontSize=13,
+                VerticalAlignment=VerticalAlignment.Center};
+            DockPanel.SetDock(status,Dock.Right);
+            line.Children.Add(status);
+            line.Children.Add(new TextBlock {Text=name, FontWeight=FontWeights.SemiBold});
+            Get<StackPanel>("Rows").Children.Add(new Border {Child=line,Padding=new Thickness(0,9,0,9),
+                BorderThickness=new Thickness(0,first?0:1,0,0),BorderBrush=Color("#E8EDF2")});
+        }
+        void Refresh()
+        {
+            bool old;
+            dynamic job=app.Job.Get(out old);
+            installed=job!=null;
+            suspended=installed && !(bool)job.Enabled;
+            bool busy=installed && ((int)job.State==2 || (int)job.State==4);
+            orphan=!installed && File.Exists(app.Job.History);
+            bool managed=installed||orphan;
+            var history=managed ? app.Job.Load(old) : null;
+            string token=history==null ? null : history.Preference;
+            Adapter chosen=managed ? devices.FirstOrDefault(d=>Rules.Token(d.Id)==token) : gpu.SelectedItem as Adapter;
+            if(chosen!=null) token=Rules.Token(chosen.Id);
+            bool success=installed && !suspended && !busy && (int)job.LastTaskResult==0;
+            bool needsCheck=installed && !suspended && !busy && !success && (int)job.LastTaskResult!=267011;
+            Get<TextBlock>("Status").Text=orphan?"復元待ち":!installed?"設定前":suspended?"一時停止中":busy?"確認中":
+                (needsCheck || (chosen==null && token!=null))?"要確認":"有効";
+            Get<Border>("Pill").Background=Color(success && chosen!=null?"#CAF0E4":"#E2EAF3");
+            gpu.Visibility=managed?Visibility.Collapsed:Visibility.Visible;
+            var active=Get<TextBlock>("ActiveGpu");
+            active.Visibility=managed?Visibility.Visible:Visibility.Collapsed;
+            active.Text=chosen!=null?chosen.Name:(old && token==null?"既存の自動設定":"指定した GPU が見つかりません");
+            Get<TextBlock>("GpuNote").Text=old?"既存の PowerShell 版を管理しています。新たなタスクは作成しません。":
+                managed?"新しい指定は各アプリを再起動すると反映されます。":
+                devices.Count<2?"識別できる GPU が 2 台以上必要です。":
+                "外部 GPU の空きを増やすには、お使いの内蔵 GPU を選択してください。";
+            var apps=Targets.Find();
+            Get<StackPanel>("Rows").Children.Clear();
+            int found=0;
+            using (var key=Registry.CurrentUser.OpenSubKey(Automation.RegistryPath))
+            {
+                foreach(string name in Targets.Labels)
+                {
+                    var values=apps.Where(a=>a.Label==name).Select(a=>Rules.Read(key,a.Key)).ToList();
+                    if(values.Count>0) found++;
+                    bool assigned=values.Count>0 && token!=null && values.All(v=>v!=null && v.Contains(token));
+                    bool pending=values.Any(v=>Rules.Propose(v,"x")!=null);
+                    string state=values.Count==0?"未検出":assigned?"指定済み":pending?(managed?"未指定":chosen==null?"検出済み":"設定予定"):"既存の指定を維持";
+                    AddRow(name,state,assigned||pending,name==Targets.Labels[0]);
+                }
+            }
+            Get<TextBlock>("Found").Text=found+" / 4 アプリを検出";
+            remove.Visibility=managed?Visibility.Visible:Visibility.Collapsed;
+            remove.IsEnabled=!busy;
+            main.Content=!managed?"自動設定を開始":suspended?"再開":"今すぐ確認";
+            main.IsEnabled=managed?(installed && !busy):(chosen!=null && devices.Count>=2);
+            secondary.Content=installed?(suspended?"今すぐ確認":"一時停止"):"再検出";
+            secondary.IsEnabled=!busy;
+            secondary.Visibility=suspended?Visibility.Collapsed:Visibility.Visible;
+            string info="サインイン時と 1 時間ごとに、未指定のアプリを確認します。";
+            if (orphan) info="タスクがありません。「解除」で保存した変更履歴を確認できます。";
+            else if (suspended) info="自動確認は一時停止中です。現在の割り当ては維持されます。";
+            else if (needsCheck) info="前回の確認でエラーが発生しました。終了コード "+job.LastTaskResult;
+            else if(success) info="前回の確認　"+((DateTime)job.LastRunTime).ToString("yyyy/MM/dd HH:mm")+"　正常終了";
+            Get<TextBlock>("Info").Text=info;
+            if(busy) timer.Start();
+        }
+        bool Confirm(string text)
+        {
+            return MessageBox.Show(View,text,"DailyAppGPU",MessageBoxButton.YesNo,MessageBoxImage.Question,
+                MessageBoxResult.No)==MessageBoxResult.Yes;
+        }
+        void Run()
+        {
+            if(!installed)
+            {
+                Adapter choice=gpu.SelectedItem as Adapter;
+                if(choice==null || orphan) return;
+                string text="未指定の対象アプリに "+choice.Name+" を割り当てます。\n\n"+
+                    "このユーザーの Windows グラフィックス設定を更新し、実行ファイルと復元用の履歴を以下に保存します。\n"+
+                    app.Job.Root+"\n\nサインイン時と 1 時間ごとに実行するタスクを登録します。開始しますか？";
+                if(!Confirm(text)) return;
+                app.Install(choice);
+            }
+            else
+            {
+                bool old;
+                dynamic job=app.Job.Get(out old);
+                if(job==null) {Refresh();return;}
+                if(!job.Enabled) job.Enabled=true;
+                job.Run(null);
+                timer.Start();
+            }
+            Refresh();
+        }
+        void Toggle()
+        {
+            if(installed)
+            {
+                bool legacy;
+                dynamic job=app.Job.Get(out legacy);
+                if(job!=null) job.Enabled=!(bool)job.Enabled;
+            }
+            else
+            {
+                devices.Clear();
+                devices.AddRange(Adapter.Detect());
+                gpu.Items.Clear();
+                gpu.Items.Add("使用する GPU を選択");
+                foreach(var d in devices) gpu.Items.Add(d);
+                gpu.SelectedIndex=0;
+            }
+            Refresh();
+        }
+        void Remove()
+        {
+            if(!Confirm("自動確認タスクを削除し、このツールが変更した GPU 設定を復元します。\n\n"+
+                "手動で変更した値は維持します。保存先の実行ファイルは残ります。解除しますか？")) return;
+            int restored=app.Remove();
+            Refresh();
+            MessageBox.Show(View,"自動設定を解除しました。復元した設定は "+restored+" 件です。","DailyAppGPU");
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            bool background=args.Length==1 && args[0]=="--sync";
+            int cpu=CpuLaunch.Parse(args);
+            if(!background && args.Length!=0 && cpu<0) return 1;
+            try
+            {
+                if(cpu>=0) {CpuLaunch.Start(cpu);return 0;}
+                var engine=new Automation();
+                if(background) return engine.Sync();
+                var application=new Application();
+                return application.Run(new Panel(engine).View);
+            }
+            catch(Exception ex)
+            {
+                if(!background) MessageBox.Show(ex.Message,"DailyAppGPU",MessageBoxButton.OK,MessageBoxImage.Error);
+                return 5;
+            }
+        }
+    }
+}

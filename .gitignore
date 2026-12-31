@@ -1,0 +1,14 @@
+/bin/
+/obj/
+/.vs/
+*.user
+*.suo
+*.pdb
+*.lnk
+*.csv
+*.tmp
+*.log
+*.json
+*.previous
+*.exe
+*.zip

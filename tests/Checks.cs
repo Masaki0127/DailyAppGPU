@@ -26,8 +26,8 @@ namespace DailyAppGPU
             Action<Journal> save=j=>Schedule.Save(file,j);
             try
             {
-                Assert(CpuLaunch.Flag=="--disable-gpu" && CpuLaunch.Codes.Length==4 &&
-                    Enumerable.Range(0,4).All(i=>CpuLaunch.Parse(CpuLaunch.Args(i).Split(' '))==i),
+                Assert(CpuLaunch.Flag=="--disable-gpu" && CpuLaunch.Codes.Length==5 && Targets.Labels.Length==5 &&
+                    Enumerable.Range(0,5).All(i=>CpuLaunch.Parse(CpuLaunch.Args(i).Split(' '))==i),
                     "Fixed CPU shortcut codes and switch");
                 Assert(CpuLaunch.Parse(new[]{"--cpu","other.exe"})==-1 &&
                     CpuLaunch.Parse(new[]{"--cpu","chrome","extra"})==-1,"Unknown CPU targets and extra arguments rejected");
@@ -65,6 +65,7 @@ namespace DailyAppGPU
                     try { Rules.Restore(r,journal); } catch(InvalidDataException) { blocked=true; }
                     Assert(blocked,"Reject altered journal paths");
                 }
+                CheckModes(folder,path,chrome,edge,token);
                 return 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -72,12 +73,132 @@ namespace DailyAppGPU
             {
                 Registry.CurrentUser.DeleteSubKey(path,false);
                 if(File.Exists(file)) File.Delete(file);
+                foreach(var name in new[]{"AppModes.json","Local State","Sample.exe"})
+                {
+                    string testFile=Path.Combine(folder,name);
+                    if(File.Exists(testFile)) File.Delete(testFile);
+                }
                 foreach (string version in versions)
                 {
                     string d=Path.Combine(folder,version);
                     if(Directory.Exists(d)) Directory.Delete(d);
                 }
                 if(Directory.Exists(folder)) Directory.Delete(folder);
+            }
+        }
+        static bool Fails<T>(Action a) where T:Exception
+        {
+            try { a(); return false; } catch(T) { return true; }
+        }
+        static void CheckModes(string folder,string path,AppTarget chrome,AppTarget edge,string token)
+        {
+            const string mode="\"hardware_acceleration_mode\":";
+            const string off="{\"enabled\":false}";
+            string[] examples={
+                "{}","{\"one\":1}","{\"nested\":{"+mode+off+"},\"large\":12345678901234567890123}",
+                "{\"hardware_acceleration_mode_previous\":true,\"str\":\"{\\\"mode\\\"}\",\"arr\":[-1.8e+3,null,true]}",
+                "{"+mode+"{\"other\":1}}"
+            };
+            foreach(string source in examples)
+            {
+                var state=new BrowserState(source);
+                var changed=new BrowserState(state.Edit("off"));
+                Assert(state.Setting=="default" && changed.Setting=="off" && changed.Edit("default")==source,
+                    "Exact round trip of browser setting, length "+source.Length);
+            }
+            var existing=new BrowserState("{"+mode+"{\"other\":0,\"enabled\":true,\"end\":42}}");
+            Assert(existing.Setting=="on" && new BrowserState(existing.Edit("off")).Edit("default")==
+                "{"+mode+"{\"other\":0,\"end\":42}}","Preserve sibling fields when dropping enabled");
+            Assert(new BrowserState("{\"hardware_acceleration_mo\\u0064e\":{\"enabl\\u0065d\":false}}").Setting=="off",
+                "Escaped JSON properties supported");
+            Assert(new BrowserState("{\"x\":1,"+mode+off+"}").Edit("default")=="{\"x\":1}" &&
+                new BrowserState("{"+mode+off+",\"x\":1}").Edit("default")=="{\"x\":1}",
+                "Remove the first or last property with its comma");
+            string[] invalid={"{","null","[]","{}{}","{\"a\":1,}","{\"b\":true, }",
+                "{"+mode+"true}","{"+mode+"{\"enabled\":0}}","{"+mode+off+","+mode+off+"}",
+                "{"+mode+"{\"enabled\":false,\"enabled\":true}}","{\"bad\":01}"};
+            Assert(invalid.All(x=>Fails<InvalidDataException>(()=>new BrowserState(x))),"Corrupt or ambiguous settings rejected");
+            string statePath=Path.Combine(folder,"Local State");
+            File.WriteAllText(statePath,"{}");
+            var stale=BrowserState.Open(statePath);
+            File.WriteAllText(statePath,examples[2]);
+            Assert(Fails<IOException>(()=>stale.Write("off",null)) && File.ReadAllText(statePath)==examples[2],
+                "Concurrent browser writes win");
+            bool running=true;
+            var store=new Individual(folder,path,i=>BrowserState.Open(statePath),
+                i=>{ if(running) throw new InvalidOperationException(); });
+            var claude=new AppTarget("Claude",Targets.ClaudeId);
+            Assert(AppCatalog.Valid(claude.Key) && AppCatalog.Valid(Targets.TeamsId) && !Targets.Allowed(claude.Key)
+                && !Targets.Allowed(Targets.TeamsId) && !Targets.Automatic.Contains("Claude"),
+                "Claude and Teams are explicit choices only");
+            Assert(!AppCatalog.Valid(@"..\Example.exe") && !AppCatalog.Valid(@"C:\temp\..\app.exe") &&
+                !AppCatalog.Valid(@"\\host\example.exe") && !AppCatalog.Valid("app.cmd") &&
+                !AppCatalog.Valid("DirectXUserGlobalSettings") && !AppCatalog.Valid(@"C:\test\msedgewebview2.exe"),
+                "Invalid, network and global keys rejected");
+            Assert(Browsers.Index(chrome.Key)==0 && Browsers.Index(edge.Key)==2 &&
+                Browsers.Index(@"C:\Games\chrome.exe")==-1 && Browsers.Index(claude.Key)==-1,"Browser setting paths are fixed");
+            using(var reg=Registry.CurrentUser.CreateSubKey(path))
+            {
+                string orig="AutoHDREnable=1;GpuPreference=2;Other=Keep;";
+                reg.SetValue(chrome.Key,orig);
+                Assert(Fails<InvalidOperationException>(()=>store.Apply(chrome,Individual.Cpu,orig,"default")) &&
+                    File.ReadAllText(statePath)==examples[2] && store.Load().Items.Count==0,"Running browser blocks edit");
+                running=false;
+                store.Apply(chrome,Individual.Cpu,orig,"default");
+                Assert(BrowserState.Open(statePath).Setting=="off" && Rules.Read(reg,chrome.Key)==orig,
+                    "CPU mode persists without changing the GPU selection");
+                string data=File.ReadAllText(Path.Combine(folder,"AppModes.json"));
+                Assert(!data.Contains("nested") && !data.Contains("large"),"Journal does not copy browser data");
+                Assert(store.Restore(chrome.Key)==1 && File.ReadAllText(statePath)==examples[2],"Undo removes only the injected preference");
+                store.Apply(chrome,Individual.Cpu,orig,"default");
+                store.Apply(chrome,token,orig,"off");
+                string assigned=Rules.Read(reg,chrome.Key);
+                Assert(assigned=="AutoHDREnable=1;Other=Keep;"+token && BrowserState.Open(statePath).Setting=="default",
+                    "Switch CPU to GPU, retaining unrelated Windows flags");
+                store.Apply(chrome,Individual.Windows,assigned,"default");
+                Assert(Rules.Read(reg,chrome.Key)=="AutoHDREnable=1;Other=Keep;GpuPreference=0;" &&
+                    Rules.Propose(Rules.Read(reg,chrome.Key),token)==null,"Explicit Windows mode survives automation");
+                Assert(store.Restore(chrome.Key)==1 && Rules.Read(reg,chrome.Key)==orig,
+                    "Undo multiple mode changes restores the initial value");
+                Assert(Fails<InvalidOperationException>(()=>store.Apply(claude,Individual.Cpu,null,null)) &&
+                    Rules.Read(reg,claude.Key)==null,"Unsupported persistent CPU mode blocked");
+                store.Apply(claude,token,null,null);
+                reg.SetValue(claude.Key,"GpuPreference=2;");
+                Assert(store.Restore(claude.Key)==0 && Rules.Read(reg,claude.Key)=="GpuPreference=2;",
+                    "Manual GPU change wins over restore");
+                Assert(Fails<IOException>(()=>store.Apply(claude,token,null,null)),"Stale snapshot rejected");
+                File.WriteAllText(statePath,"{"+mode+off+"}");
+                reg.DeleteValue(edge.Key,false);
+                store.Apply(edge,token,null,"off");
+                Assert(BrowserState.Open(statePath).Setting=="on" && store.Restore(edge.Key)==2 &&
+                    BrowserState.Open(statePath).Setting=="off" && Rules.Read(reg,edge.Key)==null,
+                    "Original browser off state restored alongside GPU assignment");
+                store.Apply(edge,token,null,"off");
+                File.WriteAllText(statePath,"{}");
+                Assert(store.Restore(edge.Key)==1 && File.ReadAllText(statePath)=="{}","Manual browser changes preserved");
+                var history=new Journal{Preference=token};
+                Rules.Apply(reg,new List<AppTarget>{edge},history,j=>{});
+                store.Apply(edge,Individual.Windows,token,"default");
+                store.Retire(history);
+                Assert(Rules.Restore(reg,history)==0 && store.Restore(edge.Key)==1 && Rules.Read(reg,edge.Key)==null,
+                    "Uninstall does not resurrect the automatic GPU preference");
+                var manual=new AppTarget("Sample",Path.Combine(folder,"Sample.exe"));
+                File.WriteAllText(manual.Key,"");
+                store.Add(manual);
+                Assert(store.Load().Find(manual.Key).Added && Rules.Read(reg,manual.Key)==null,"Adding an EXE has no GPU side effects");
+                store.Apply(manual,token,null,null);
+                Assert(Fails<InvalidOperationException>(()=>store.Forget(manual.Key)) && store.Restore(manual.Key)==1,
+                    "Remove cannot orphan applied changes");
+                store.Forget(manual.Key);
+                Assert(store.Load().Items.Count==0 && Rules.Read(reg,manual.Key)==null,"Manual app restored and removed");
+                store.Apply(edge,token,null,null);
+                Assert(store.Restore(edge.Key)==1 && File.ReadAllText(statePath)=="{}",
+                    "Native GPU assignment still works when optional browser state is unavailable");
+                int checks=0;
+                var delayed=new Individual(folder,path,i=>BrowserState.Open(statePath),
+                    i=>{ if(++checks==3) throw new InvalidOperationException(); });
+                Assert(Fails<InvalidOperationException>(()=>delayed.Apply(edge,Individual.Cpu,null,"default")) &&
+                    File.ReadAllText(statePath)=="{}" && store.Load().Items.Count==0,"Browser opening during save retains prior history");
             }
         }
     }

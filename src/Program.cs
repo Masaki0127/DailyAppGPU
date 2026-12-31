@@ -13,12 +13,12 @@ using Microsoft.Win32;
 [assembly:AssemblyTitle("DailyAppGPU")]
 [assembly:AssemblyProduct("DailyAppGPU")]
 [assembly:AssemblyDescription("Per-user GPU preferences for selected Windows applications")]
-[assembly:AssemblyVersion("1.0.0.0")]
-[assembly:AssemblyFileVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyFileVersion("1.1.0.0")]
 
 namespace DailyAppGPU
 {
-    internal sealed class Panel
+    internal sealed partial class Panel
     {
         internal readonly Window View;
         readonly Automation app;
@@ -39,6 +39,7 @@ namespace DailyAppGPU
             remove=Get<Button>("Remove");
             gpu=Get<ComboBox>("Gpu");
             devices=Adapter.Detect();
+            AdapterTypes.Describe(devices);
             gpu.Items.Add("使用する GPU を選択");
             foreach(var d in devices) gpu.Items.Add(d);
             gpu.SelectedIndex=0;
@@ -49,8 +50,19 @@ namespace DailyAppGPU
             timer.Interval=TimeSpan.FromSeconds(1.5);
             timer.Tick+=(s,e)=>{timer.Stop();Guard(Refresh);};
             View.Closed+=(s,e)=>timer.Stop();
-            Get<Button>("GpuTab").Click+=(s,e)=>Guard(()=>SwitchMode(false));
-            Get<Button>("CpuTab").Click+=(s,e)=>Guard(()=>SwitchMode(true));
+            ConfigureApps();
+            var upgrade=Get<Button>("Upgrade");
+            if(app.Job.HasOldCopy()) upgrade.Visibility=Visibility.Visible;
+            upgrade.Click+=(s,e)=>Guard(()=>{
+                if(!Confirm("自動設定やショートカットに使う v1.0.0 を更新しますか？\n"+app.Job.Exe+
+                    "\n\n旧版の画面を閉じてから実行してください。アプリの設定やタスクは維持します。")) return;
+                app.Job.Upgrade();
+                upgrade.Visibility=Visibility.Collapsed;
+                MessageBox.Show(View,"保存済みの実行ファイルを更新しました。","DailyAppGPU");
+            });
+            Get<Button>("AppTab").Click+=(s,e)=>Guard(()=>SwitchMode("App"));
+            Get<Button>("GpuTab").Click+=(s,e)=>Guard(()=>SwitchMode("Gpu"));
+            Get<Button>("CpuTab").Click+=(s,e)=>Guard(()=>SwitchMode("Cpu"));
             var choices=Get<ComboBox>("CpuApp");
             choices.ItemsSource=Targets.Labels;
             choices.SelectionChanged+=(s,e)=>Guard(UpdateCpu);
@@ -63,21 +75,23 @@ namespace DailyAppGPU
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
                 MessageBox.Show(View,"ショートカットを作成しました。\n"+path,"DailyAppGPU");
             });
-            SwitchMode(false);
+            SwitchMode("App");
         }
-        void SwitchMode(bool cpu)
+        void SwitchMode(string tab)
         {
-            Get<StackPanel>("GpuPane").Visibility=cpu?Visibility.Collapsed:Visibility.Visible;
-            Get<StackPanel>("CpuPane").Visibility=cpu?Visibility.Visible:Visibility.Collapsed;
-            foreach(string name in new[]{"GpuTab","CpuTab"})
+            timer.Stop();
+            foreach(string name in new[]{"App","Gpu","Cpu"})
             {
-                bool selected=(name=="CpuTab")==cpu;
-                var button=Get<Button>(name);
+                bool selected=name==tab;
+                Get<StackPanel>(name+"Pane").Visibility=selected?Visibility.Visible:Visibility.Collapsed;
+                var button=Get<Button>(name+"Tab");
                 button.Background=Color(selected?"#D4EEE9":"#FFFFFF");
                 button.BorderBrush=Color(selected?"#6CB0A5":"#CDDAE3");
                 button.Foreground=Color(selected?"#07564F":"#435C70");
             }
-            if(cpu)
+            ((ScrollViewer)View.Content).ScrollToTop();
+            if(tab=="App") RefreshApps(null);
+            else if(tab=="Cpu")
             {
                 timer.Stop();
                 var pick=Get<ComboBox>("CpuApp");
@@ -92,7 +106,7 @@ namespace DailyAppGPU
         {
             int i=Get<ComboBox>("CpuApp").SelectedIndex;
             if(i<0) return;
-            bool found=Targets.Find().Any(a=>a.Label==Targets.Labels[i]);
+            bool found=Targets.All().Any(a=>a.Label==Targets.Labels[i]);
             Get<Button>("CpuStart").IsEnabled=found;
             Get<Button>("CpuSave").IsEnabled=found;
             string hint;
@@ -110,7 +124,11 @@ namespace DailyAppGPU
             catch(Exception ex)
             {
                 MessageBox.Show(View,ex.Message,"操作を完了できませんでした",MessageBoxButton.OK,MessageBoxImage.Warning);
-                try { if (Get<StackPanel>("CpuPane").IsVisible) UpdateCpu(); else Refresh(); } catch { View.Close(); }
+                try {
+                    if(Get<StackPanel>("AppPane").IsVisible) RefreshApps(null);
+                    else if(Get<StackPanel>("CpuPane").IsVisible) UpdateCpu();
+                    else Refresh();
+                } catch { Get<Button>("SaveMode").IsEnabled=false; }
             }
         }
         void AddRow(string name,string desc, bool active, bool first)
@@ -156,7 +174,7 @@ namespace DailyAppGPU
             int found=0;
             using (var key=Registry.CurrentUser.OpenSubKey(Automation.RegistryPath))
             {
-                foreach(string name in Targets.Labels)
+                foreach(string name in Targets.Automatic)
                 {
                     var values=apps.Where(a=>a.Label==name).Select(a=>Rules.Read(key,a.Key)).ToList();
                     if(values.Count>0) found++;
@@ -166,7 +184,7 @@ namespace DailyAppGPU
                     AddRow(name,state,assigned||pending,name==Targets.Labels[0]);
                 }
             }
-            Get<TextBlock>("Found").Text=found+" / 4 アプリを検出";
+            Get<TextBlock>("Found").Text=found+" / "+Targets.Automatic.Length+" アプリを検出";
             remove.Visibility=managed?Visibility.Visible:Visibility.Collapsed;
             remove.IsEnabled=!busy;
             main.Content=!managed?"自動設定を開始":suspended?"再開":"今すぐ確認";
@@ -222,6 +240,7 @@ namespace DailyAppGPU
             {
                 devices.Clear();
                 devices.AddRange(Adapter.Detect());
+                AdapterTypes.Describe(devices);
                 gpu.Items.Clear();
                 gpu.Items.Add("使用する GPU を選択");
                 foreach(var d in devices) gpu.Items.Add(d);
@@ -231,8 +250,8 @@ namespace DailyAppGPU
         }
         void Remove()
         {
-            if(!Confirm("自動確認タスクを削除し、このツールが変更した GPU 設定を復元します。\n\n"+
-                "手動で変更した値は維持します。保存先の実行ファイルは残ります。解除しますか？")) return;
+            if(!Confirm("自動確認タスクを削除し、自動設定が変更した GPU 指定を復元します。\n\n"+
+                "個別に保存した設定や手動で変更した値は維持します。保存先の実行ファイルは残ります。解除しますか？")) return;
             int restored=app.Remove();
             Refresh();
             MessageBox.Show(View,"自動設定を解除しました。復元した設定は "+restored+" 件です。","DailyAppGPU");

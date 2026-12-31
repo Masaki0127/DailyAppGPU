@@ -11,7 +11,7 @@ try {
         '/r:System.Management.dll','/r:System.Web.Extensions.dll','/r:System.Xaml.dll','/r:Microsoft.CSharp.dll',
         "/r:$fx\WPF\PresentationFramework.dll","/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\WindowsBase.dll",
         '/resource:src\MainWindow.xaml,MainWindow.xaml', '/win32manifest:src\app.manifest','/win32icon:src\DailyAppGPU.ico')
-    $src=@('src\Policy.cs','src\Automation.cs','src\Program.cs','src\CpuLaunch.cs')
+    $src=@(Get-ChildItem -LiteralPath .\src -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
     & $csc @opts /target:winexe /out:bin\DailyAppGPU.exe @src
     if ($LASTEXITCODE) { throw 'Build failed' }
     if ($Test) {

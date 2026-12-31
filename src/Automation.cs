@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -101,10 +102,18 @@ namespace DailyAppGPU
         public static void Save(string path,Journal log)
         {
             log.Check();
+            SaveJson(path,log);
+        }
+        internal static void SaveJson(string path,object log)
+        {
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-            File.WriteAllText(temp,new JavaScriptSerializer().Serialize(log),new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(temp,path,null);
-            else File.Move(temp,path);
+            try
+            {
+                File.WriteAllText(temp,new JavaScriptSerializer().Serialize(log),new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp,path,null);
+                else File.Move(temp,path);
+            }
+            finally { if(File.Exists(temp)) File.Delete(temp); }
         }
         public Journal Load(bool legacy)
         {
@@ -121,13 +130,40 @@ namespace DailyAppGPU
             return File.Open(Path.Combine(Root,"Run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         }
 
+        // Upgrade only the exact binary shipped with release v1.0.0, on user request.
+        internal bool HasOldCopy()
+        {
+            if(Equal(Source,Exe) || !File.Exists(Exe) || new FileInfo(Exe).Length!=77312 ||
+                (File.GetAttributes(Exe)&FileAttributes.ReparsePoint)!=0) return false;
+            using(var sha=SHA256.Create())
+            using(var input=File.OpenRead(Exe))
+                return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","")==
+                    "9B5C44E0B583CDFA68587282C4DEEBE5829866DCEF4C12A6F8063442216D616C";
+        }
+        internal void Upgrade()
+        {
+            using(Acquire())
+            {
+                if(!HasOldCopy()) throw new IOException("保存されている旧版を確認できません。");
+                string temp=Exe+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try
+                {
+                    File.Copy(Source,temp,false);
+                    if(!HasOldCopy()) throw new IOException("保存先が変更されました。");
+                    File.Replace(temp,Exe,null);
+                }
+                finally { if(File.Exists(temp)) File.Delete(temp); }
+            }
+        }
+
         public void PrepareFile()
         {
             if (Equal(Source,Exe)) return;
             if (File.Exists(Exe))
             {
+                if(HasOldCopy()) throw new IOException("先に「保存済みの旧版を更新」を押してください。");
                 if (!File.ReadAllBytes(Source).SequenceEqual(File.ReadAllBytes(Exe)))
-                    throw new IOException("保存先に別の実行ファイルがあります。以前の自動設定を解除した後、保存先のファイルを確認してください。");
+                    throw new IOException("保存先に別の実行ファイルがあります。ファイルを確認してください。\n"+Exe);
                 return;
             }
             File.Copy(Source,Exe,false);
@@ -197,6 +233,7 @@ namespace DailyAppGPU
                 int count=0;
                 if(log!=null)
                 {
+                    new Individual(Job.Root).Retire(log);
                     using(var key=Registry.CurrentUser.OpenSubKey(RegistryPath,true))
                         if(key!=null) count=Rules.Restore(key,log);
                 }

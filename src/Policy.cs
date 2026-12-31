@@ -14,7 +14,9 @@ namespace DailyAppGPU
     public class Adapter
     {
         public string Name, Id;
-        public override string ToString() { return Name; }
+        public bool? Integrated;
+        public string Kind { get { return !Integrated.HasValue ? "GPU" : Integrated.Value ? "内蔵 GPU" : "専用 GPU"; } }
+        public override string ToString() { return Kind+"  ·  "+Name; }
 
         public static List<Adapter> Detect()
         {
@@ -45,6 +47,8 @@ namespace DailyAppGPU
     {
         public string Label, Key;
         public AppTarget(string label, string key) { Label=label; Key=key; }
+        public override string ToString() { return Label; }
+        public bool Same(string key) { return String.Equals(Key,key,StringComparison.OrdinalIgnoreCase); }
     }
 
     internal static class Targets
@@ -53,16 +57,20 @@ namespace DailyAppGPU
         internal const string Family = "OpenAI.Codex_2p2nqsd0c76g0";
         internal const string PackageId = Family + "!App";
         internal static readonly string Discord = Path.Combine(Local, "Discord");
-        public static readonly string[] Labels = { "Google Chrome", "Discord", "Microsoft Edge", "ChatGPT" };
+        internal const string ClaudeId="Claude_pzs8sxrjxfjjc!Claude";
+        internal const string TeamsId="MSTeams_8wekyb3d8bbwe!MSTeams";
+        public static readonly string[] Labels = { "Google Chrome", "Discord", "Microsoft Edge", "ChatGPT", "Claude" };
+        // Keep the scope of an existing automatic task unchanged after upgrading.
+        internal static readonly string[] Automatic = Labels.Take(4).ToArray();
 
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
         static extern int GetPackagesByPackageFamily(string family, ref uint count,
             IntPtr names, ref uint length, IntPtr buffer);
 
-        static bool HasChatApp()
+        internal static bool Installed(string id)
         {
             uint count=0, length=0;
-            int status=GetPackagesByPackageFamily(Family,ref count,IntPtr.Zero,ref length,IntPtr.Zero);
+            int status=GetPackagesByPackageFamily(id.Split('!')[0],ref count,IntPtr.Zero,ref length,IntPtr.Zero);
             return (status==122 || status==0) && count>0;
         }
 
@@ -113,8 +121,16 @@ namespace DailyAppGPU
             var apps=BrowserLocations().Where(Matches).ToList();
             string file=LatestDiscord(Discord, path => Matches(new AppTarget(Labels[1],path)));
             if (file!=null) apps.Add(new AppTarget(Labels[1],file));
-            if (HasChatApp()) apps.Add(new AppTarget(Labels[3],PackageId));
+            if (Installed(PackageId)) apps.Add(new AppTarget(Labels[3],PackageId));
             return apps;
+        }
+
+        internal static List<AppTarget> All()
+        {
+            var apps=Find();
+            if (Installed(ClaudeId)) apps.Add(new AppTarget("Claude",ClaudeId));
+            if (Installed(TeamsId)) apps.Add(new AppTarget("Microsoft Teams",TeamsId));
+            return apps.OrderBy(a=>Array.IndexOf(Labels,a.Label)<0 ? Labels.Length : Array.IndexOf(Labels,a.Label)).ToList();
         }
     }
 

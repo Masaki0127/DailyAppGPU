@@ -9,7 +9,7 @@ namespace DailyAppGPU
     // CPU rendering is requested on launch. The Windows GPU preference itself stays intact.
     internal static class CpuLaunch
     {
-        internal static readonly string[] Codes={"chrome","discord","edge","chatgpt"};
+        internal static readonly string[] Codes={"chrome","discord","edge","chatgpt","claude"};
         internal const string Flag="--disable-gpu";
         internal static string Args(int index)
         {
@@ -23,14 +23,14 @@ namespace DailyAppGPU
         internal static AppTarget Target(int index)
         {
             if(index<0 || index>=Codes.Length) throw new ArgumentOutOfRangeException("index");
-            var app=Targets.Find().FirstOrDefault(a=>a.Label==Targets.Labels[index]);
-            if (app==null || !Targets.Allowed(app.Key))
+            var app=Targets.All().FirstOrDefault(a=>a.Label==Targets.Labels[index]);
+            if (app==null || !(Targets.Allowed(app.Key) || app.Key==Targets.ClaudeId))
                 throw new InvalidOperationException("対応するアプリが見つかりません。インストール先をご確認ください。");
             return app;
         }
         internal static bool Running(int index)
         {
-            string[] processes={"chrome","Discord","msedge","ChatGPT"};
+            string[] processes={"chrome","Discord","msedge","ChatGPT","Claude"};
             int session;
             using(var current=Process.GetCurrentProcess()) session=current.SessionId;
             bool active=false;
@@ -57,7 +57,7 @@ namespace DailyAppGPU
             var app=Target(index);
             if(Running(index)) throw new InvalidOperationException(app.Label+
                 " はすでに起動中です。作業を保存し、通知領域やバックグラウンドを含めてアプリを完全に終了してからもう一度お試しください。");
-            if (app.Key==Targets.PackageId)
+            if (app.Key==Targets.PackageId || app.Key==Targets.ClaudeId)
             {
                 var manager=(IApplicationActivationManager)Activator.CreateInstance(Type.GetTypeFromCLSID(
                     new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"),true));
@@ -89,7 +89,7 @@ namespace DailyAppGPU
             link.Arguments=Args(index);
             link.WorkingDirectory=job.Root;
             link.Description=app.Label+" にソフトウェア描画を要求して起動します。";
-            if (app.Key!=Targets.PackageId) link.IconLocation=app.Key+",0";
+            if (app.Key!=Targets.PackageId && app.Key!=Targets.ClaudeId) link.IconLocation=app.Key+",0";
             link.Save();
             if(!File.Exists(dest)) throw new IOException("ショートカットを保存できませんでした。");
             return dest;

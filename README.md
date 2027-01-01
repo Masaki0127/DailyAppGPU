@@ -6,6 +6,8 @@ Windows 11 で、アプリごとに内蔵 GPU・専用 GPU・Windows の自動�
 
 Windows 11 x64 と .NET Framework 4.8 以降を想定しています。EXE は未署名です。通常のユーザー権限で実行してください。起動しただけではアプリ設定の書き換えやタスク登録は行いません。
 
+**DailyAppGPU 本体は毎回 CPU で画面を描画します。** 管理画面とショートカットから開く確認画面に、起動時から [WPF のソフトウェア描画](https://learn.microsoft.com/ja-jp/dotnet/api/system.windows.media.renderoptions.processrendermode) を指定しています。画面上部の「本体は CPU 描画」で確認できます。自分自身を一覧に追加する必要はありません。GPU の識別や Windows の画面合成では GPU が使われる場合があります。
+
 ## アプリごとに設定する
 
 1. **アプリ別設定** でアプリを選びます。見つからないときは **＋ アプリを追加** から名前で検索するか、**EXE を選択** でアプリ本体を指定します。
@@ -88,7 +90,7 @@ CPU 描画の保存は、標準のユーザーデータを使用するブラウ�
 
 ## 更新と保存先
 
-旧版の管理画面を閉じ、新版を開きます。**保存済みの旧版を更新** が表示されたら、既存のショートカットやタスクが使う EXE も更新できます。公開済みの v1.0.0、v1.1.0、v1.2.0、v1.2.1 と一致するファイルだけが更新対象です。
+旧版の管理画面を閉じ、新版を開きます。**保存済みの旧版を更新** が表示されたら、既存のショートカットやタスクが使う EXE も更新できます。公開済みの v1.0.0、v1.1.0、v1.2.0、v1.2.1、v1.3.0 と一致するファイルだけが更新対象です。
 
 - GPU 指定には現在のユーザーの `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` を使います。個別指定の内部形式は公開仕様として保証されていません。Windows の更新やアプリ独自の処理により反映されない場合があります。実際の処理はタスク マネージャーの「GPU エンジン」で確認してください。
 - ブラウザの描画設定は `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` または `%LOCALAPPDATA%\Microsoft\Edge\User Data\Local State` 内の `hardware_acceleration_mode.enabled` だけを編集します。編集前に形式と同時変更の有無を確認します。ブラウザの管理ポリシーは変更しません。

@@ -15,6 +15,7 @@ namespace DailyAppGPU
             Console.WriteLine("PASS  "+check);
         }
 
+        [STAThread]
         public static int Main()
         {
             string id=Guid.NewGuid().ToString("N");
@@ -68,6 +69,13 @@ namespace DailyAppGPU
                 }
                 CheckModes(folder,path,chrome,edge,token);
                 CheckClose(folder,chrome.Key,edge.Key);
+                var ui=Program.CreateUi();
+                try
+                {
+                    Assert(System.Windows.Media.RenderOptions.ProcessRenderMode==System.Windows.Interop.RenderMode.SoftwareOnly
+                        && ui.Windows.Count==0,"DailyAppGPU selects CPU rendering before opening any WPF windows");
+                }
+                finally { ui.Shutdown(); }
                 return 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }

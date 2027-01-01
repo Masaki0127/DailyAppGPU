@@ -4,6 +4,7 @@ using System.Linq;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -13,8 +14,8 @@ using Microsoft.Win32;
 [assembly:AssemblyTitle("DailyAppGPU")]
 [assembly:AssemblyProduct("DailyAppGPU")]
 [assembly:AssemblyDescription("Per-user GPU preferences for selected Windows applications")]
-[assembly:AssemblyVersion("1.3.0.0")]
-[assembly:AssemblyFileVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.3.1.0")]
+[assembly:AssemblyFileVersion("1.3.1.0")]
 
 namespace DailyAppGPU
 {
@@ -33,6 +34,8 @@ namespace DailyAppGPU
             app=automation;
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 View=(Window)XamlReader.Load(s);
+            Get<TextBlock>("BuildInfo").Text="v"+Assembly.GetExecutingAssembly().GetName().Version.ToString(3)+
+                (RenderOptions.ProcessRenderMode==RenderMode.SoftwareOnly ? "   ·   本体は CPU 描画" : "");
             View.MaxHeight=Math.Max(360,SystemParameters.WorkArea.Height-24);
             main=Get<Button>("Main");
             secondary=Get<Button>("Secondary");
@@ -304,6 +307,13 @@ namespace DailyAppGPU
 
     static class Program
     {
+        internal static Application CreateUi()
+        {
+            // Set the process-wide WPF mode before any window or shortcut prompt is created.
+            RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
+            return new Application();
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
@@ -312,11 +322,10 @@ namespace DailyAppGPU
             if(!background && args.Length!=0 && cpu==null) return 1;
             try
             {
-                if(cpu!=null) return CpuLaunch.FromShortcut(cpu);
-                var engine=new Automation();
-                if(background) return engine.Sync();
-                var application=new Application();
-                return application.Run(new Panel(engine).View);
+                if(background) return new Automation().Sync();
+                var application=CreateUi();
+                if(cpu!=null) return CpuLaunch.FromShortcut(cpu,application);
+                return application.Run(new Panel(new Automation()).View);
             }
             catch(Exception ex)
             {

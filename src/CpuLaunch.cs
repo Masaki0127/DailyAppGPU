@@ -103,11 +103,11 @@ namespace DailyAppGPU
                 return launched;
             }
         }
-        internal static int FromShortcut(string id)
+        internal static int FromShortcut(string id,Application application)
         {
             // A shortcut has no owner window. Run an STA dispatcher for the prompts,
             // asynchronous exit wait and COM activation of a packaged app.
-            var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            application.ShutdownMode=ShutdownMode.OnExplicitShutdown;
             application.Startup+=async (s,e)=>{
                 int code=0;
                 try { await Start(CpuChoice.Resolve(CpuChoice.All(),id,null),null,null); }

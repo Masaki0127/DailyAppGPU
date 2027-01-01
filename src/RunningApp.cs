@@ -171,6 +171,17 @@ namespace DailyAppGPU
 
         public void Close(Dictionary<int,long> approved)
         {
+            // Closing the Steam window alone normally minimizes it to the notification area.
+            if(!packaged && image!=null && SteamClient.RegisteredClient(image))
+            {
+                SteamClient.CheckGames();
+                var live=Snapshot();
+                if(live.Count==0) return;
+                if(live.Any(x=>!approved.ContainsKey(x.Key) || approved[x.Key]!=x.Value))
+                    throw new InvalidOperationException("Steam のプロセスが変わりました。もう一度お試しください。");
+                CpuLaunch.Launch(image,"-shutdown");
+                return;
+            }
             // A main window may have an invisible owner when hidden from the taskbar.
             // Skip modal dialogs, owned popups of visible windows, and other applications.
             EnumWindows((window,data)=>{
@@ -196,6 +207,7 @@ namespace DailyAppGPU
         }
         public void Force(Dictionary<int,long> approved)
         {
+            if(!packaged && image!=null && SteamClient.Matches(image)) SteamClient.CheckGames();
             foreach(var proc in approved)
             {
                 // Check creation time again on the very handle used to terminate. Never

@@ -13,8 +13,8 @@ using Microsoft.Win32;
 [assembly:AssemblyTitle("DailyAppGPU")]
 [assembly:AssemblyProduct("DailyAppGPU")]
 [assembly:AssemblyDescription("Per-user GPU preferences for selected Windows applications")]
-[assembly:AssemblyVersion("1.2.1.0")]
-[assembly:AssemblyFileVersion("1.2.1.0")]
+[assembly:AssemblyVersion("1.3.0.0")]
+[assembly:AssemblyFileVersion("1.3.0.0")]
 
 namespace DailyAppGPU
 {
@@ -64,8 +64,8 @@ namespace DailyAppGPU
             Get<Button>("GpuTab").Click+=(s,e)=>Guard(()=>SwitchMode("Gpu"));
             Get<Button>("CpuTab").Click+=(s,e)=>Guard(()=>SwitchMode("Cpu"));
             var choices=Get<ComboBox>("CpuApp");
-            choices.ItemsSource=Targets.Labels;
             choices.SelectionChanged+=(s,e)=>Guard(UpdateCpu);
+            Get<Button>("CpuReload").Click+=(s,e)=>Guard(()=>RefreshCpu(null));
             Get<Button>("CpuStart").Click+=async (s,e)=>{
                 if(applying || choices.SelectedIndex<0) return;
                 var content=(FrameworkElement)View.Content;
@@ -74,7 +74,7 @@ namespace DailyAppGPU
                 {
                     applying=true;
                     hint.Text="";
-                    bool launched=await CpuLaunch.Start(choices.SelectedIndex,View,()=>{
+                    bool launched=await CpuLaunch.Start((CpuChoice)choices.SelectedItem,View,()=>{
                         content.IsEnabled=false;
                         hint.Text="アプリの終了を待っています…";
                     });
@@ -89,7 +89,7 @@ namespace DailyAppGPU
                 finally {content.IsEnabled=true; applying=false;}
             };
             Get<Button>("CpuAskAgain").Click+=(s,e)=>Guard(()=>{
-                var target=CpuLaunch.Target(choices.SelectedIndex);
+                var target=((CpuChoice)choices.SelectedItem).App;
                 Locked(()=>CpuLaunch.Rules.Save(target.Key,OnChange.Ask));
                 UpdateCpu();
                 Get<TextBlock>("CpuResult").Text="次回から終了前に確認します。";
@@ -98,7 +98,7 @@ namespace DailyAppGPU
                 if (!Confirm("デスクトップに CPU 描画用のショートカットを作成します。\n\n"+
                     "起動用の DailyAppGPU.exe を次の場所に保存します。\n"+app.Job.Root+
                     "\n\n通常のショートカットや自動設定タスクには変更を加えません。続行しますか？")) return;
-                string path=CpuLaunch.Link(app.Job,choices.SelectedIndex,
+                string path=CpuLaunch.Link(app.Job,(CpuChoice)choices.SelectedItem,
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
                 MessageBox.Show(View,"ショートカットを作成しました。\n"+path,"DailyAppGPU");
             });
@@ -121,30 +121,43 @@ namespace DailyAppGPU
             else if(tab=="Cpu")
             {
                 timer.Stop();
-                var pick=Get<ComboBox>("CpuApp");
-                if(pick.SelectedIndex<0) pick.SelectedIndex=0;
-                else UpdateCpu();
+                RefreshCpu(current==null ? null : current.App.Key);
                 Get<TextBlock>("Status").Text="CPU 起動";
                 Get<Border>("Pill").Background=Color("#E2EAF3");
             }
             else Refresh();
         }
+        void RefreshCpu(string preferred)
+        {
+            var combo=Get<ComboBox>("CpuApp");
+            var previous=combo.SelectedItem as CpuChoice;
+            if(preferred==null && previous!=null) preferred=previous.App.Key;
+            var choices=CpuChoice.All();
+            combo.ItemsSource=choices;
+            combo.SelectedItem=choices.FirstOrDefault(x=>x.App.Same(preferred)) ??
+                choices.FirstOrDefault(x=>x.Available) ?? choices.FirstOrDefault();
+            UpdateCpu();
+        }
         void UpdateCpu()
         {
-            int i=Get<ComboBox>("CpuApp").SelectedIndex;
-            if(i<0) return;
-            var target=Targets.All().FirstOrDefault(a=>a.Label==Targets.Labels[i]);
-            bool found=target!=null;
+            var choice=Get<ComboBox>("CpuApp").SelectedItem as CpuChoice;
+            bool found=choice!=null && choice.Available;
+            string path=choice==null ? "" : choice.App.Key;
+            Get<TextBlock>("CpuPath").Text=path;
+            Get<TextBlock>("CpuPath").ToolTip=path;
             Get<TextBlock>("CpuResult").Text="";
-            Get<Border>("CpuRule").Visibility=found && CpuLaunch.Rules.For(target.Key)==OnChange.Restart
+            Get<Border>("CpuRule").Visibility=found && CpuLaunch.Rules.For(path)==OnChange.Restart
                 ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("CpuStart").IsEnabled=found;
             Get<Button>("CpuSave").IsEnabled=found;
             string hint;
-            if(!found) hint="このアプリは標準のインストール先で見つかりませんでした。";
-            else if(i==0 || i==2)
-                hint="起動後、"+(i==0?"chrome://gpu":"edge://gpu")+" の Graphics Feature Status で描画方式を確認できます。";
-            else hint="試験対応です。アプリの起動方法や更新により起動オプションが反映されない場合があります。";
+            if(choice==null) hint="「アプリ別設定」からアプリを追加してください。";
+            else if(!found) hint="起動先が見つからないか、現在の登録では起動できません。「アプリ別設定」で登録先を確認してください。";
+            else if(choice.BuiltIn==0 || choice.BuiltIn==2)
+                hint="起動後、"+(choice.BuiltIn==0?"chrome://gpu":"edge://gpu")+" の Graphics Feature Status で描画方式を確認できます。";
+            else if(choice.Option==SteamClient.Flag)
+                hint="試験対応です。Steam のストアやライブラリに "+SteamClient.Flag+" を指定します。ゲームの GPU 設定は変更しません。ゲームを終了してからお使いください。";
+            else hint="試験対応です。"+CpuLaunch.Flag+" を渡します。対応していないアプリでは無視されたり、起動に失敗したりする場合があります。";
             Get<TextBlock>("CpuHint").Text=hint;
         }
         T Get<T>(string name) where T:class {return (T)View.FindName(name);}
@@ -295,11 +308,11 @@ namespace DailyAppGPU
         public static int Main(string[] args)
         {
             bool background=args.Length==1 && args[0]=="--sync";
-            int cpu=CpuLaunch.Parse(args);
-            if(!background && args.Length!=0 && cpu<0) return 1;
+            string cpu=CpuLaunch.Parse(args);
+            if(!background && args.Length!=0 && cpu==null) return 1;
             try
             {
-                if(cpu>=0) return CpuLaunch.FromShortcut(cpu);
+                if(cpu!=null) return CpuLaunch.FromShortcut(cpu);
                 var engine=new Automation();
                 if(background) return engine.Sync();
                 var application=new Application();

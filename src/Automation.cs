@@ -139,7 +139,8 @@ namespace DailyAppGPU
             using(var input=File.OpenRead(Exe))
             {
                 string hash=BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
-                return hash=="F0F4113BEDD3BE082533F05670973F002C75342137B0D72CF40D4D9AA860171F" ||
+                return hash=="D63794AB348A0DFDD5A51973C138936F4AFD6FDA18D84EFDCABA93D761C887CC" ||
+                    hash=="F0F4113BEDD3BE082533F05670973F002C75342137B0D72CF40D4D9AA860171F" ||
                     hash=="9B5C44E0B583CDFA68587282C4DEEBE5829866DCEF4C12A6F8063442216D616C" ||
                     hash=="86BC3498981037DF6D4FBAD5A24F08828271AA60077D6C072212D117C2D628CB";
             }

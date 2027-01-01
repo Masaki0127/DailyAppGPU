@@ -28,10 +28,10 @@ namespace DailyAppGPU
             try
             {
                 Assert(CpuLaunch.Flag=="--disable-gpu" && CpuLaunch.Codes.Length==5 && Targets.Labels.Length==5 &&
-                    Enumerable.Range(0,5).All(i=>CpuLaunch.Parse(CpuLaunch.Args(i).Split(' '))==i),
+                    CpuLaunch.Codes.All(c=>CpuLaunch.Parse(CpuLaunch.Args(c).Split(' '))==c),
                     "Fixed CPU shortcut codes and switch");
-                Assert(CpuLaunch.Parse(new[]{"--cpu","other.exe"})==-1 &&
-                    CpuLaunch.Parse(new[]{"--cpu","chrome","extra"})==-1,"Unknown CPU targets and extra arguments rejected");
+                Assert(CpuLaunch.Parse(new[]{"--cpu","other.exe"})==null &&
+                    CpuLaunch.Parse(new[]{"--cpu","chrome","extra"})==null,"Unknown CPU targets and extra arguments rejected");
                 foreach(string version in versions) Directory.CreateDirectory(Path.Combine(folder,version));
                 string newest=Targets.LatestDiscord(folder,f=>!f.Contains("1.0.101"));
                 Assert(newest==Path.Combine(folder,"app-1.0.100","Discord.exe"),"Numeric ordering and unfinished update");
@@ -155,6 +155,14 @@ namespace DailyAppGPU
             app=new FakeApp{Birth=0};
             Assert(app.Cpu(OnChange.Ask,never) && app.Log=="L--disable-gpu",
                 "Idle CPU target launches directly");
+            app=new FakeApp();
+            var flow=new ChangeFlow(app,ms=>Task.FromResult(0));
+            Assert(Fails<ArgumentException>(()=>flow.StartCpu(app.Snapshot(),OnChange.Restart,never,
+                flag=>app.Log+=flag,"--unknown").GetAwaiter().GetResult()) && app.Log=="",
+                "Reject unsupported switches before closing any process");
+            Assert(flow.StartCpu(app.Snapshot(),OnChange.Restart,never,
+                flag=>app.Log+=flag,SteamClient.Flag).GetAwaiter().GetResult() && app.Log=="C-cef-disable-gpu",
+                "Only the client UI switch is passed on Steam CPU launch");
             app=new FakeApp{Stubborn=true};
             Assert(!app.Cpu(OnChange.Restart,n=>false) && app.Log=="C",
                 "CPU launch is cancelled when force is declined");
@@ -192,6 +200,40 @@ namespace DailyAppGPU
             Assert(RunningApp.ManifestImage(folder,"App")==Path.Combine(folder,"ui","Main.exe") &&
                 RunningApp.ManifestImage(folder,"Missing")==null && RunningApp.ManifestImage(folder,"Invalid")==null,
                 "Only the selected manifest entry in the package is eligible");
+        }
+        static string CheckCpuList(AppBook book,AppTarget chrome,AppTarget manual)
+        {
+            var detected=new List<AppTarget>{chrome,new AppTarget("Microsoft Teams",Targets.TeamsId)};
+            var choices=CpuChoice.Build(detected,book);
+            Assert(choices.Select(x=>x.App.Key).SequenceEqual(AppCatalog.Merge(detected,book).Select(a=>a.Key))
+                && choices.Count==3 && choices[1].Registered,"Both lists include Teams and the added EXE in the same order");
+            var pick=choices.Single(x=>x.App.Same(manual.Key));
+            Assert(pick.Available && pick.Option==CpuLaunch.Flag && pick.Code.StartsWith("app-") &&
+                CpuLaunch.Parse(CpuLaunch.Args(pick.Code).Split(' '))==pick.Code &&
+                CpuChoice.Resolve(choices,pick.Code,manual.Key)==pick,"Manual EXE selectable by ID without a raw path");
+            Assert(Fails<InvalidOperationException>(()=>CpuChoice.Resolve(choices,pick.Code,chrome.Key)) &&
+                CpuLaunch.Parse(new[]{"--cpu",manual.Key})==null && CpuLaunch.Parse(new[]{"--cpu",pick.Code+"\n"})==null,
+                "Reject mismatched selections, raw paths and malformed shortcut IDs");
+            var saved=book.Find(manual.Key);
+            saved.Label=chrome.Label;
+            saved.Key=saved.Key.ToUpperInvariant();
+            book.Items.Add(new AppRecord{Added=true,Label="Other",Key=Targets.ClaudeId});
+            book.Items.Reverse();
+            choices=CpuChoice.Build(detected,book);
+            Assert(choices[0].Code=="chrome" && choices.Last().Code==pick.Code &&
+                choices.Last().ToString()!=choices[0].ToString() && choices[2].Registered,
+                "A same-name EXE cannot take over built-in shortcuts and keeps its own ID across reordering");
+            detected.Add(manual);
+            Assert(CpuChoice.Build(detected,book).Count==4,"Automatic detection does not duplicate a manual record");
+            detected.Remove(manual);
+            saved.Added=false;
+            Assert(!CpuChoice.Build(detected,book).Last().Available,"History alone does not authorize an executable");
+            saved.Added=true;
+            saved.Key=Path.Combine(Path.GetDirectoryName(manual.Key),"Missing.exe");
+            Assert(!CpuChoice.Build(detected,book).Last().Available,"Missing manual apps cannot launch");
+            var file=CpuLaunch.LinkFile(@"..\sub/folder:app");
+            Assert(Path.GetFileName(file)==file && file.EndsWith(" (CPU).lnk"),"Shortcut names cannot escape the destination");
+            return pick.Code;
         }
         static void CheckModes(string folder,string path,AppTarget chrome,AppTarget edge,string token)
         {
@@ -289,11 +331,15 @@ namespace DailyAppGPU
                 File.WriteAllText(manual.Key,"");
                 store.Add(manual);
                 Assert(store.Load().Find(manual.Key).Added && Rules.Read(reg,manual.Key)==null,"Adding an EXE has no GPU side effects");
+                string manualCode=CheckCpuList(store.Load(),chrome,manual);
                 store.Apply(manual,token,null,null);
                 Assert(Fails<InvalidOperationException>(()=>store.Forget(manual.Key)) && store.Restore(manual.Key)==1,
                     "Remove cannot orphan applied changes");
                 store.Forget(manual.Key);
                 Assert(store.Load().Items.Count==0 && Rules.Read(reg,manual.Key)==null,"Manual app restored and removed");
+                Assert(Fails<InvalidOperationException>(()=>CpuChoice.Resolve(
+                    CpuChoice.Build(new List<AppTarget>{chrome},store.Load()),manualCode,null)),
+                    "Removing an app invalidates its shortcut even if the EXE still exists");
                 store.Apply(edge,token,null,null);
                 Assert(store.Restore(edge.Key)==1 && File.ReadAllText(statePath)=="{}",
                     "Native GPU assignment still works when optional browser state is unavailable");

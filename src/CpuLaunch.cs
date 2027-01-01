@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 using System.Windows;
 
 namespace DailyAppGPU
@@ -14,22 +15,18 @@ namespace DailyAppGPU
     {
         internal static readonly string[] Codes={"chrome","discord","edge","chatgpt","claude"};
         internal const string Flag="--disable-gpu";
-        internal static string Args(int index)
+        internal static bool ValidCode(string code)
         {
-            if(index<0 || index>=Codes.Length) throw new ArgumentOutOfRangeException("index");
-            return "--cpu "+Codes[index];
+            return code!=null && (Codes.Contains(code) || Regex.IsMatch(code,@"^app-[a-f0-9]{64}\z"));
         }
-        internal static int Parse(string[] args)
+        internal static string Args(string code)
         {
-            return args.Length==2 && args[0]=="--cpu" ? Array.IndexOf(Codes,args[1]) : -1;
+            if(!ValidCode(code)) throw new ArgumentException("code");
+            return "--cpu "+code;
         }
-        internal static AppTarget Target(int index)
+        internal static string Parse(string[] args)
         {
-            if(index<0 || index>=Codes.Length) throw new ArgumentOutOfRangeException("index");
-            var app=Targets.All().FirstOrDefault(a=>a.Label==Targets.Labels[index]);
-            if (app==null || !(Targets.Allowed(app.Key) || app.Key==Targets.ClaudeId))
-                throw new InvalidOperationException("対応するアプリが見つかりません。インストール先をご確認ください。");
-            return app;
+            return args.Length==2 && args[0]=="--cpu" && ValidCode(args[1]) ? args[1] : null;
         }
         internal static bool Running(int index)
         {
@@ -56,11 +53,13 @@ namespace DailyAppGPU
                 [MarshalAs(UnmanagedType.LPWStr)] string args,uint options,out uint processId);
         }
         internal static readonly CloseRules Rules=new CloseRules(Automation.DataRoot,true);
-        internal static async Task<bool> Start(int index,Window owner,Action waiting)
+        internal static async Task<bool> Start(CpuChoice selected,Window owner,Action waiting)
         {
-            var app=Target(index);
+            var choice=selected.Recheck();
+            var app=choice.App;
+            string option=choice.Option;
             bool first;
-            using(var gate=new Mutex(false,@"Local\DailyAppGPU.CpuLaunch."+Codes[index],out first))
+            using(var gate=new Mutex(false,@"Local\DailyAppGPU.CpuLaunch."+choice.Code,out first))
             {
                 if(!first) throw new InvalidOperationException(app.Label+" の CPU 起動を処理中です。");
                 var process=new RunningApp(app);
@@ -69,12 +68,15 @@ namespace DailyAppGPU
                 var action=OnChange.Ask;
                 if(active.Count>0)
                 {
+                    if(option==SteamClient.Flag) SteamClient.CheckGames();
                     action=Rules.For(app.Key);
                     if(action!=OnChange.Restart)
                     {
                         var dialog=new CloseDialog(owner,app.Label,process.Image,active.Count,
-                            "今回のみ CPU 描画で起動  ·  "+Flag,
-                            "起動中のアプリを終了して、ソフトウェア描画を指定して開き直します。通常の起動設定は変わりません。");
+                            "今回のみ CPU 描画で起動  ·  "+option,
+                            option==SteamClient.Flag ?
+                                "Steam クライアントを終了して、ストアやライブラリの画面に CPU 描画を指定します。先にゲームを終了してください。" :
+                                "起動中のアプリを終了して、ソフトウェア描画を指定して開き直します。通常の起動設定は変わりません。");
                         dialog.ForCpu(app.Label);
                         if(dialog.View.ShowDialog()!=true || dialog.Choice!=OnChange.Restart) return false;
                         action=dialog.Choice;
@@ -85,11 +87,10 @@ namespace DailyAppGPU
                 bool launched=await new ChangeFlow(process).StartCpu(active,action,
                     n=>CloseDialog.ConfirmForce(owner,app.Label,process.Image,n,true),
                     flag=>{
-                        // Revalidate the fixed target after the user prompt or an application update.
-                        var actual=Target(index);
-                        if(!actual.Same(app.Key)) throw new IOException("アプリが更新されました。もう一度お試しください。");
-                        Launch(actual.Key,flag);
-                    });
+                        var actual=choice.Recheck();
+                        if(actual.Option!=flag) throw new IOException("アプリが更新されました。もう一度お試しください。");
+                        Launch(actual.App.Key,flag);
+                    },option);
                 if(launched && remember)
                 {
                     try
@@ -102,14 +103,14 @@ namespace DailyAppGPU
                 return launched;
             }
         }
-        internal static int FromShortcut(int index)
+        internal static int FromShortcut(string id)
         {
             // A shortcut has no owner window. Run an STA dispatcher for the prompts,
             // asynchronous exit wait and COM activation of a packaged app.
             var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             application.Startup+=async (s,e)=>{
                 int code=0;
-                try { await Start(index,null,null); }
+                try { await Start(CpuChoice.Resolve(CpuChoice.All(),id,null),null,null); }
                 catch(Exception ex)
                 {
                     code=5;
@@ -140,20 +141,28 @@ namespace DailyAppGPU
                 using(var process=Process.Start(start)) {}
             }
         }
-        internal static string Link(Schedule job,int index,string directory)
+        internal static string LinkFile(string label)
         {
-            var app=Target(index);
-            string dest=Path.Combine(directory,app.Label+" (CPU).lnk");
+            var bad=Path.GetInvalidFileNameChars();
+            string name=new string(label.Select(c=>bad.Contains(c)?'_' : c).Take(100).ToArray()).Trim().TrimEnd('.');
+            if(String.IsNullOrWhiteSpace(name)) name="App";
+            return name+" (CPU).lnk";
+        }
+        internal static string Link(Schedule job,CpuChoice selected,string directory)
+        {
+            var choice=selected.Recheck();
+            var app=choice.App;
+            string dest=Path.Combine(directory,LinkFile(app.Label));
             if (File.Exists(dest)) throw new IOException("同名のショートカットがすでにあります。\n"+dest);
             Directory.CreateDirectory(job.Root);
             job.PrepareFile();
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
             dynamic link=shell.CreateShortcut(dest);
             link.TargetPath=job.Exe;
-            link.Arguments=Args(index);
+            link.Arguments=Args(choice.Code);
             link.WorkingDirectory=job.Root;
             link.Description=app.Label+" にソフトウェア描画を要求して起動します。";
-            if (app.Key!=Targets.PackageId && app.Key!=Targets.ClaudeId) link.IconLocation=app.Key+",0";
+            if (Path.IsPathRooted(app.Key)) link.IconLocation=app.Key+",0";
             link.Save();
             if(!File.Exists(dest)) throw new IOException("ショートカットを保存できませんでした。");
             return dest;

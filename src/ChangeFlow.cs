@@ -104,12 +104,13 @@ namespace DailyAppGPU
             return true;
         }
         internal async Task<bool> StartCpu(Dictionary<int,long> initial,OnChange choice,
-            Func<int,bool> confirmForce,Action<string> launch)
+            Func<int,bool> confirmForce,Action<string> launch,string flag=CpuLaunch.Flag)
         {
+            if(flag!=CpuLaunch.Flag && flag!=SteamClient.Flag) throw new ArgumentException("flag");
             if(initial.Count>0 && choice!=OnChange.Restart) return false;
             if(!await Stop(initial,confirmForce)) return false;
             // Do not use Restart() here. That path intentionally launches without flags.
-            launch(CpuLaunch.Flag);
+            launch(flag);
             return true;
         }
         internal async Task<bool> Run(Dictionary<int,long> initial,OnChange action,

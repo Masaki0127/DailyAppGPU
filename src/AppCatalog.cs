@@ -7,8 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace DailyAppGPU
 {
-    // Catalog entries alone never authorize launching anything. Interactive restarts
-    // require a matching live process. Neither --sync nor --cpu uses manual entries.
+    // Both tabs share one list. The unattended task still uses only Targets.Find().
     internal static class AppCatalog
     {
         static readonly Regex Package=new Regex(@"^[A-Za-z0-9.-]{3,50}_[A-Za-z0-9]{13}![A-Za-z0-9.-]{1,64}\z");
@@ -33,6 +32,13 @@ namespace DailyAppGPU
             if(!Valid(key)) return false;
             if(Package.IsMatch(key)) return Targets.Installed(key);
             return File.Exists(key);
+        }
+        internal static List<AppTarget> Merge(IEnumerable<AppTarget> detected,AppBook book)
+        {
+            var apps=new List<AppTarget>(detected);
+            foreach(var saved in book.Items)
+                if(!apps.Any(a=>a.Same(saved.Key))) apps.Add(new AppTarget(saved.Label,saved.Key));
+            return apps;
         }
         internal static List<AppTarget> InstalledApps()
         {

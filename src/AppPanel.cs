@@ -48,9 +48,7 @@ namespace DailyAppGPU
         {
             if(select==null && current!=null) select=current.App.Key;
             var book=settings.Load();
-            var apps=Targets.All();
-            foreach(var saved in book.Items)
-                if(!apps.Any(a=>a.Same(saved.Key))) apps.Add(new AppTarget(saved.Label,saved.Key));
+            var apps=AppCatalog.Merge(Targets.All(),book);
             list.Items.Clear();
             int index=0;
             using(var reg=Registry.CurrentUser.OpenSubKey(Automation.RegistryPath))
@@ -101,7 +99,7 @@ namespace DailyAppGPU
             {
                 var badge=new Border{Background=Color("#E5EDF9"),Padding=new Thickness(7,2,7,2),
                     CornerRadius=new CornerRadius(5),Margin=new Thickness(10,0,0,0),VerticalAlignment=VerticalAlignment.Center,
-                    Child=new TextBlock{Text="CPU 対応",FontSize=11,Foreground=Color("#365780")}};
+                    Child=new TextBlock{Text="CPU 描画を保存可能",FontSize=11,Foreground=Color("#365780")}};
                 DockPanel.SetDock(badge,Dock.Left);
                 var title=new TextBlock{Text=row.App.Label,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
                 DockPanel.SetDock(title,Dock.Left);
@@ -166,8 +164,8 @@ namespace DailyAppGPU
             {
                 if(changeBrowser)
                     hint+=(cpu?"":" アクセラレーションをオンにします。")+"設定の反映にはブラウザの終了が必要です。";
-                else if(current.Browser<0 && Targets.Labels.Contains(current.App.Label))
-                    hint="このアプリの CPU 描画は「CPU で一時起動」から試せます。GPU 指定はアプリの再起動後に反映されます。";
+                else if(current.Browser<0)
+                    hint+=" CPU 描画は「CPU で一時起動」から試せます。";
             }
             Get<TextBlock>("ModeHint").Text=hint;
             Get<TextBlock>("Result").Text="";
@@ -188,6 +186,7 @@ namespace DailyAppGPU
             Locked(()=>{
                 settings.Forget(current.App.Key);
                 closeRules.Save(current.App.Key,OnChange.Ask);
+                CpuLaunch.Rules.Save(current.App.Key,OnChange.Ask);
             });
             RefreshApps(null);
         }
